@@ -1,4 +1,4 @@
-"""Telegram-бот «12 чарівних ночей»: гра на 12 ночей з картами, притчами і листами в майбутнє.
+"""Telegram-бот «12 чарівних ночей»: гра на 12 ночей з картами, притчами, банкою бажань і листами в майбутнє.
 
 Змінні середовища (Railway → Variables):
   BOT_TOKEN    — токен бота від @BotFather (обовʼязково)
@@ -10,9 +10,18 @@
   SALES_UNTIL  — останній день продажу, РРРР-ММ-ДД (за замовчуванням 2027-01-02)
   OFFER_URL    — посилання на публічну оферту
   DB_PATH      — шлях до бази (за замовчуванням /data/bot.db, якщо є том /data)
+
+Розклад гри (за часом учасниці):
+  24.12 19:00          пролог + банка бажань (13 бажань)
+  25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
+  25.12–5.01 19:00     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
+  6.01 10:00           завершення: полотно року, 13-те бажання, лист січня
+  1 число 10:00        лист місяця (нотатки, фото, карта)
+  останній день 19:00  конверт місяця: бажання, витягнуте наосліп
 """
 
 import asyncio
+import calendar
 import html
 import logging
 import os
@@ -72,8 +81,9 @@ PENDING_STATUSES = {"created", "processing", "hold"}
 
 GAME_START = date(2026, 12, 25)      # ніч 1: з 25 на 26 грудня
 LETTER_YEAR = 2027
-MORNING_HOUR, EVENING_HOUR, LETTER_HOUR = 9, 19, 10
-NOTES_DEADLINE = datetime(2027, 1, 31, 23, 59)   # до коли можна дописати й запечатати ночі
+WISHES_TOTAL = 13
+MORNING_HOUR, EVENING_HOUR, LETTER_HOUR, WISH_HOUR = 9, 19, 10, 19
+NOTES_DEADLINE = datetime(2027, 1, 31, 23, 59)   # до коли можна наздогнати ночі
 DEFAULT_OFFSET = 120                 # Київ, UTC+2
 STALE = timedelta(hours=20)          # пропущені ранки/вечори старші за це не надсилаємо (є в меню)
 KYIV = timezone(timedelta(hours=2))
@@ -87,6 +97,10 @@ def at(d: date, hour: int) -> datetime:
     return datetime(d.year, d.month, d.day, hour)
 
 
+def month_last_day(m: int) -> date:
+    return date(LETTER_YEAR, m, calendar.monthrange(LETTER_YEAR, m)[1])
+
+
 def night_label(n: int) -> str:
     """«25 на 26 грудня» / «31 грудня на 1 січня»."""
     a, b = night_date(n), night_date(n) + timedelta(days=1)
@@ -95,12 +109,17 @@ def night_label(n: int) -> str:
     return f"{a.day} {C.MONTHS_GEN[a.month - 1]} на {b.day} {C.MONTHS_GEN[b.month - 1]}"
 
 
+def reveal_label(m: int) -> str:
+    return f"{month_last_day(m).day} {C.MONTHS_GEN[m - 1]} {LETTER_YEAR}"
+
+
 EVENTS: list[tuple[str, datetime]] = sorted(
     [("prologue", at(date(2026, 12, 24), EVENING_HOUR))]
     + [(f"m{n}", at(night_date(n), MORNING_HOUR)) for n in range(1, 13)]
     + [(f"e{n}", at(night_date(n), EVENING_HOUR)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
-    + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)],
+    + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)]
+    + [(f"W{m}", at(month_last_day(m), WISH_HOUR)) for m in range(1, 13)],
     key=lambda e: e[1],
 )
 EVENT_TIME = dict(EVENTS)
@@ -164,6 +183,16 @@ db.executescript(
         file_id TEXT,
         created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS wishes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        text TEXT,
+        file_id TEXT,
+        created_at INTEGER NOT NULL,
+        night INTEGER,
+        drawn_at INTEGER
+    );
     CREATE TABLE IF NOT EXISTS sent (
         user_id INTEGER NOT NULL,
         key TEXT NOT NULL,
@@ -172,6 +201,10 @@ db.executescript(
     );
     """
 )
+# Нові колонки для бази, створеної попередньою версією бота
+_user_cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
+if "collecting_wishes" not in _user_cols:
+    db.execute("ALTER TABLE users ADD COLUMN collecting_wishes INTEGER NOT NULL DEFAULT 0")
 db.commit()
 
 
@@ -218,6 +251,22 @@ def get_notes(user_id: int, n: int) -> list[sqlite3.Row]:
     return db.execute("SELECT * FROM notes WHERE user_id=? AND night=? ORDER BY id", (user_id, n)).fetchall()
 
 
+def wish_for_night(user_id: int, n: int) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM wishes WHERE user_id=? AND night=?", (user_id, n)).fetchone()
+
+
+def wishes_in_jar(user_id: int) -> list[sqlite3.Row]:
+    return db.execute("SELECT * FROM wishes WHERE user_id=? AND night IS NULL ORDER BY id", (user_id,)).fetchall()
+
+
+def wishes_total(user_id: int) -> int:
+    return db.execute("SELECT COUNT(*) FROM wishes WHERE user_id=?", (user_id,)).fetchone()[0]
+
+
+def wishes_drawn(user_id: int) -> int:
+    return db.execute("SELECT COUNT(*) FROM wishes WHERE user_id=? AND night IS NOT NULL", (user_id,)).fetchone()[0]
+
+
 def morning_open(u: sqlite3.Row, n: int) -> bool:
     return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), MORNING_HOUR)
 
@@ -226,7 +275,7 @@ def evening_open(u: sqlite3.Row, n: int) -> bool:
     return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), EVENING_HOUR)
 
 
-def writing_allowed(u: sqlite3.Row) -> bool:
+def catch_up_allowed(u: sqlite3.Row) -> bool:
     return bool(u["test_mode"]) or local_now(u) <= NOTES_DEADLINE
 
 
@@ -260,6 +309,45 @@ async def send_long(chat_id: int, text: str, reply_markup=None):
         await bot.send_message(chat_id, chunk, reply_markup=reply_markup if i == len(chunks) - 1 else None)
 
 
+async def send_stored(chat_id: int, row: sqlite3.Row):
+    """Надсилає збережену нотатку чи бажання: текст, фото, голосове тощо."""
+    kind, fid = row["kind"], row["file_id"]
+    caption = esc(row["text"])[:1024] if row["text"] else None
+    if kind == "text":
+        await send_long(chat_id, esc(row["text"]))
+    elif kind == "photo":
+        await bot.send_photo(chat_id, fid, caption=caption)
+    elif kind == "voice":
+        await bot.send_voice(chat_id, fid, caption=caption)
+    elif kind == "video":
+        await bot.send_video(chat_id, fid, caption=caption)
+    elif kind == "video_note":
+        await bot.send_video_note(chat_id, fid)
+    elif kind == "audio":
+        await bot.send_audio(chat_id, fid, caption=caption)
+    elif kind == "document":
+        await bot.send_document(chat_id, fid, caption=caption)
+
+
+def extract_content(message: Message) -> tuple[str | None, str | None, str | None]:
+    text = message.text or message.caption
+    if message.text:
+        return "text", text, None
+    if message.photo:
+        return "photo", text, message.photo[-1].file_id
+    if message.voice:
+        return "voice", text, message.voice.file_id
+    if message.video_note:
+        return "video_note", text, message.video_note.file_id
+    if message.video:
+        return "video", text, message.video.file_id
+    if message.audio:
+        return "audio", text, message.audio.file_id
+    if message.document:
+        return "document", text, message.document.file_id
+    return None, None, None
+
+
 async def notify_admin(text: str):
     if ADMIN_ID:
         try:
@@ -289,10 +377,16 @@ async def send_card(chat_id: int, card_id: int, caption: str):
         await bot.send_message(chat_id, caption)
 
 
-def card_caption(card_id: int, body: str) -> str:
+def card_caption(card_id: int, body: str, extra: str = "") -> str:
     card = C.CARDS[card_id]
     caption = f"🃏 <b>{esc(card['name'])}</b>\n\n{esc(body)}"
+    if extra:
+        caption += f"\n\n<i>{esc(extra)}</i>"
     return caption if len(caption) <= 1024 else caption[:1020] + "…"
+
+
+def element_of(n: int) -> dict:
+    return C.ELEMENTS[C.NIGHT_ELEMENTS[n - 1]]
 
 
 # ---------------------------------------------------------------- клавіатури
@@ -312,8 +406,8 @@ def guest_kb() -> InlineKeyboardMarkup:
 def member_kb() -> InlineKeyboardMarkup:
     return kb(
         [Btn(text="🌙 Мої ночі", callback_data="nights")],
-        [Btn(text="📖 Як це працює", callback_data="how")],
-        [Btn(text="🕰 Мій часовий пояс", callback_data="tzmenu")],
+        [Btn(text="🫙 Банка бажань", callback_data="jar")],
+        [Btn(text="📖 Як це працює", callback_data="how"), Btn(text="🕰 Мій час", callback_data="tzmenu")],
     )
 
 
@@ -326,9 +420,14 @@ def tz_kb() -> InlineKeyboardMarkup:
     )
 
 
-def seal_kb(n: int) -> InlineKeyboardMarkup:
-    month = C.MONTHS_NOM[n - 1]
-    return kb([Btn(text=f"✉️ Запечатати лист на {month}", callback_data=f"seal:{n}")])
+def evening_kb(uid: int, n: int) -> InlineKeyboardMarkup:
+    rows = []
+    if not get_draw(uid, n):
+        rows.append([Btn(text="🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
+    if not wish_for_night(uid, n):
+        rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+    rows.append([Btn(text=f"✉️ Запечатати лист на {C.MONTHS_NOM[n - 1]}", callback_data=f"seal:{n}")])
+    return kb(*rows)
 
 
 def menu_kb() -> InlineKeyboardMarkup:
@@ -339,40 +438,37 @@ def menu_kb() -> InlineKeyboardMarkup:
 
 def morning_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
+    el = element_of(n)
     return (
         f"☀️ <b>Ранок {n}-ї ночі · {esc(night['title'])}</b>\n"
-        f"<i>Ніч з {night_label(n)} · нитка {C.MONTHS_GEN[n - 1]}</i>\n\n"
-        f"{esc(night['morning_task'])}\n\n"
-        f"<b>Питання на день:</b>\n{esc(night['day_question'])}"
+        f"<i>Ніч з {night_label(n)} · нитка {C.MONTHS_GEN[n - 1]} · {el['icon']} {el['name']}</i>\n\n"
+        f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}\n\n"
+        f"{esc(night['morning_text'])}\n\n"
+        f"<b>Питання дня:</b>\n{esc(night['day_question'])}"
     )
 
 
 async def send_morning(user_id: int, n: int):
-    await send_long(user_id, morning_text(n), reply_markup=menu_kb())
+    buttons = []
+    if not get_draw(user_id, n):
+        buttons.append([Btn(text="🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
+    buttons.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
+    await send_long(user_id, morning_text(n), reply_markup=kb(*buttons))
+
+
+def evening_text(n: int) -> str:
+    night = C.NIGHTS[n - 1]
+    return (
+        f"🌙 <b>Вечір {n}-ї ночі</b>\n"
+        f"<i>Ніч з {night_label(n)} — вона тче нитку {C.MONTHS_GEN[n - 1]}.</i>\n\n"
+        f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
+        f"{esc(C.EVENING_NOTES)}"
+    )
 
 
 async def send_evening(user_id: int, n: int):
-    text = (
-        f"🌙 <b>Ніч {n} відкрилась</b>\n"
-        f"<i>Ніч з {night_label(n)} — вона тче нитку {C.MONTHS_GEN[n - 1]}.</i>\n\n"
-        "Знайди кілька хвилин тиші й витягни свою карту."
-    )
-    await bot.send_message(user_id, text, reply_markup=kb([Btn(text="🃏 Витягнути карту", callback_data=f"draw:{n}")]))
-
-
-async def send_parable(user_id: int, n: int, reply_markup=None):
-    night = C.NIGHTS[n - 1]
-    await send_long(user_id, f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}", reply_markup)
-
-
-async def send_notes_prompt(user_id: int, n: int):
-    night = C.NIGHTS[n - 1]
-    text = (
-        f"🕯 <b>Твої нотатки цієї ночі</b>\n\n{esc(night['evening_question'])}\n\n"
-        "Напиши у відповідь усе, що хочеш зберегти: текст, голосове, фото — можна кількома повідомленнями. "
-        f"Коли завершиш, натисни «Запечатати». Лист прийде тобі 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}."
-    )
-    await bot.send_message(user_id, text, reply_markup=seal_kb(n))
+    set_user(user_id, writing_night=n, collecting_wishes=0)
+    await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
 
 
 async def send_letter(user_id: int, n: int):
@@ -388,22 +484,7 @@ async def send_letter(user_id: int, n: int):
     if not notes:
         await bot.send_message(user_id, esc(C.LETTER_NO_NOTES))
     for note in notes:
-        caption = esc(note["text"])[:1024] if note["text"] else None
-        kind, fid = note["kind"], note["file_id"]
-        if kind == "text":
-            await send_long(user_id, esc(note["text"]))
-        elif kind == "photo":
-            await bot.send_photo(user_id, fid, caption=caption)
-        elif kind == "voice":
-            await bot.send_voice(user_id, fid, caption=caption)
-        elif kind == "video":
-            await bot.send_video(user_id, fid, caption=caption)
-        elif kind == "video_note":
-            await bot.send_video_note(user_id, fid)
-        elif kind == "audio":
-            await bot.send_audio(user_id, fid, caption=caption)
-        elif kind == "document":
-            await bot.send_document(user_id, fid, caption=caption)
+        await send_stored(user_id, note)
         await asyncio.sleep(0.05)
     await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARDS[draw["card"]]["month_line"]))
     outro = C.LETTER_OUTRO
@@ -414,6 +495,31 @@ async def send_letter(user_id: int, n: int):
     )
 
 
+async def send_wish_reveal(user_id: int, n: int):
+    wish = wish_for_night(user_id, n)
+    if not wish:
+        return
+    intro = C.WISH_REVEAL.format(month_gen=C.MONTHS_GEN[n - 1], night_label=night_label(n))
+    await bot.send_message(user_id, esc(intro))
+    await send_stored(user_id, wish)
+    await bot.send_message(user_id, esc(C.WISH_REVEAL_AFTER))
+
+
+async def maybe_reveal_13th(user_id: int):
+    """13-те бажання відкриваємо, коли гру завершено і всі 12 ночей отримали своє бажання."""
+    if has_sent(user_id, "W13") or not has_sent(user_id, "closing"):
+        return
+    if wishes_drawn(user_id) < 12:
+        return
+    left = wishes_in_jar(user_id)
+    if not left:
+        return
+    mark_sent(user_id, "W13")
+    await bot.send_message(user_id, esc(C.WISH_13))
+    for wish in left:
+        await send_stored(user_id, wish)
+
+
 async def send_closing(user_id: int):
     lines = []
     for n in range(1, 13):
@@ -421,25 +527,43 @@ async def send_closing(user_id: int):
         card = C.CARDS[draw["card"]]["name"] if draw else "нитка не випрядена"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
     await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines) + f"\n\n{esc(C.CLOSING_AFTER)}")
+    await maybe_reveal_13th(user_id)
     draw1 = get_draw(user_id, 1)
     if draw1 and draw1["sealed_at"] and not has_sent(user_id, "L1"):
         mark_sent(user_id, "L1")
         await send_letter(user_id, 1)
 
 
+async def send_prologue(user_id: int):
+    await send_long(user_id, f"🕯 {esc(C.PROLOGUE)}")
+    await start_collecting(user_id)
+
+
+async def start_collecting(user_id: int):
+    have = wishes_total(user_id)
+    if have >= WISHES_TOTAL:
+        await bot.send_message(user_id, esc(C.WISHES_FULL), reply_markup=member_kb())
+        return
+    set_user(user_id, collecting_wishes=1)
+    if have == 0:
+        await send_long(user_id, f"{esc(C.WISHES_INTRO)}\n\n<b>Надішли перше бажання 👇</b>")
+    else:
+        await bot.send_message(user_id, f"🫙 У банці вже {have} з {WISHES_TOTAL}. Надішли наступне бажання 👇")
+
+
 async def run_event(user_id: int, key: str):
     if key == "prologue":
-        await send_long(user_id, f"🕯 {esc(C.PROLOGUE)}", reply_markup=menu_kb())
+        await send_prologue(user_id)
     elif key == "closing":
         await send_closing(user_id)
     elif key[0] == "m":
         await send_morning(user_id, int(key[1:]))
     elif key[0] == "e":
-        n = int(key[1:])
-        if not get_draw(user_id, n):
-            await send_evening(user_id, n)
+        await send_evening(user_id, int(key[1:]))
     elif key[0] == "L":
         await send_letter(user_id, int(key[1:]))
+    elif key[0] == "W":
+        await send_wish_reveal(user_id, int(key[1:]))
 
 
 async def catch_up(user_id: int):
@@ -449,18 +573,21 @@ async def catch_up(user_id: int):
     due = [k for k, when in EVENTS if now >= when and not has_sent(user_id, k)]
     for k in due:
         mark_sent(user_id, k)
+    opened = [n for n in range(1, 13) if morning_open(u, n)]
     if "prologue" in due and now < EVENT_TIME["closing"]:
         await send_long(user_id, f"🕯 {esc(C.PROLOGUE)}")
-    opened = [n for n in range(1, 13) if morning_open(u, n)]
-    if not opened:
+    if not opened and "prologue" not in due:
         await bot.send_message(user_id, esc(C.BEFORE_START), reply_markup=member_kb())
-    else:
+        return
+    if opened:
         await bot.send_message(
             user_id,
             f"Уже відкрито ночей: {len(opened)}. Вони чекають на тебе в меню «Мої ночі» — "
             "проходь у своєму темпі, до 31 січня можна наздогнати все.",
             reply_markup=member_kb(),
         )
+    if "prologue" in due and now < EVENT_TIME["closing"]:
+        await start_collecting(user_id)
 
 
 # ---------------------------------------------------------------- розклад
@@ -483,9 +610,8 @@ async def tick():
             if has_sent(uid, key):
                 continue
             mark_sent(uid, key)
-            if key[0] in "me" or key == "prologue":
-                if now - when > STALE:
-                    continue
+            if (key[0] in "me" or key == "prologue") and now - when > STALE:
+                continue
             try:
                 await run_event(uid, key)
             except TelegramForbiddenError:
@@ -558,7 +684,7 @@ async def grant_access(user_id: int):
 
 
 async def on_paid(user_id: int, amount: int):
-    await notify_admin(f"💰 Нова учасниця «12 ночей» — {amount} грн\n{await user_label(user_id)}")
+    await notify_admin(f"💰 Нова учасниця «12 ночей» — {amount // 100} грн\n{await user_label(user_id)}")
     try:
         await grant_access(user_id)
     except Exception:
@@ -666,6 +792,98 @@ def offset_from_local_time(text: str) -> int | None:
     return round(diff / 30) * 30
 
 
+# ---------------------------------------------------------------- банка бажань
+
+@dp.callback_query(F.data == "jar")
+async def cb_jar(cb: CallbackQuery):
+    uid = cb.from_user.id
+    await cb.answer()
+    u = get_user(uid)
+    if not u or not u["paid_at"]:
+        return
+    total, drawn = wishes_total(uid), wishes_drawn(uid)
+    in_jar = total - drawn
+    prologue_open = bool(u["test_mode"]) or local_now(u) >= EVENT_TIME["prologue"]
+    if not prologue_open:
+        await bot.send_message(uid, "🫙 Банку бажань ти наповниш 24 грудня, у пролог гри.", reply_markup=member_kb())
+        return
+    text = f"🫙 <b>Банка бажань</b>\n\nУсього бажань: {total} з {WISHES_TOTAL}\nУ банці: {in_jar}\nУ конвертах місяців: {drawn}"
+    rows = []
+    if total < WISHES_TOTAL:
+        rows.append([Btn(text="➕ Додати бажання", callback_data="jar_add")])
+    if total and not drawn:
+        rows.append([Btn(text="🔄 Переписати всі бажання", callback_data="jar_reset")])
+    rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
+    await bot.send_message(uid, text, reply_markup=kb(*rows))
+
+
+@dp.callback_query(F.data == "jar_add")
+async def cb_jar_add(cb: CallbackQuery):
+    await cb.answer()
+    if is_paid(cb.from_user.id):
+        await start_collecting(cb.from_user.id)
+
+
+@dp.callback_query(F.data == "jar_reset")
+async def cb_jar_reset(cb: CallbackQuery):
+    uid = cb.from_user.id
+    if not is_paid(uid) or wishes_drawn(uid):
+        await cb.answer("Бажання вже почали витягати — переписати банку не можна", show_alert=True)
+        return
+    await cb.answer()
+    db.execute("DELETE FROM wishes WHERE user_id=?", (uid,))
+    db.commit()
+    await start_collecting(uid)
+
+
+@dp.callback_query(F.data.startswith("wish:"))
+async def cb_wish(cb: CallbackQuery):
+    uid = cb.from_user.id
+    n = int(cb.data.split(":")[1])
+    u = get_user(uid)
+    if not u or not u["paid_at"]:
+        await cb.answer()
+        return
+    if not evening_open(u, n):
+        await cb.answer(f"Бажання цієї ночі витягаємо ввечері, після {EVENING_HOUR}:00 🌙", show_alert=True)
+        return
+    if wish_for_night(uid, n):
+        await cb.answer(f"Бажання для {C.MONTHS_GEN[n - 1]} вже в конверті ✨", show_alert=True)
+        return
+    if not catch_up_allowed(u):
+        await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
+        return
+    jar = wishes_in_jar(uid)
+    if not jar:
+        await cb.answer()
+        await bot.send_message(
+            uid, esc(C.WISHES_EMPTY), reply_markup=kb([Btn(text="➕ Покласти бажання в банку", callback_data="jar_add")])
+        )
+        return
+    wish = random.SystemRandom().choice(jar)
+    cur = db.execute(
+        "UPDATE wishes SET night=?, drawn_at=? WHERE id=? AND night IS NULL", (n, int(time.time()), wish["id"])
+    )
+    db.commit()
+    if cur.rowcount != 1 or wish_for_night(uid, n)["id"] != wish["id"]:
+        await cb.answer()
+        return
+    await cb.answer()
+    el = element_of(n)
+    drawn_text = C.WISH_DRAWN.format(month_gen=C.MONTHS_GEN[n - 1], reveal_date=reveal_label(n))
+    practice = el["practice"].format(month_gen=C.MONTHS_GEN[n - 1])
+    await send_long(
+        uid,
+        f"{esc(drawn_text)}\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>",
+        reply_markup=evening_kb(uid, n),
+    )
+    # Якщо день розкриття вже минув (наздоганяння), відкриваємо конверт одразу
+    if has_sent(uid, f"W{n}") and not has_sent(uid, f"W{n}x"):
+        mark_sent(uid, f"W{n}x")
+        await send_wish_reveal(uid, n)
+    await maybe_reveal_13th(uid)
+
+
 # ---------------------------------------------------------------- ночі
 
 @dp.callback_query(F.data == "nights")
@@ -680,15 +898,13 @@ async def cb_nights(cb: CallbackQuery):
         if not morning_open(u, n):
             continue
         draw = get_draw(uid, n)
-        icon = "✉️" if draw and draw["sealed_at"] else "🃏" if draw else "🌙" if evening_open(u, n) else "☀️"
+        icon = "✉️" if draw and draw["sealed_at"] else "🌙" if evening_open(u, n) else "☀️"
         rows.append([Btn(text=f"{icon} Ніч {n} · {C.NIGHTS[n - 1]['title']}", callback_data=f"night:{n}")])
     if not rows:
         await bot.send_message(uid, esc(C.BEFORE_START), reply_markup=member_kb())
         return
     await bot.send_message(
-        uid,
-        "Твої ночі 🌙\n☀️ ранок відкрито · 🌙 можна тягнути карту · 🃏 карту витягнуто · ✉️ лист запечатано",
-        reply_markup=kb(*rows),
+        uid, "Твої ночі 🌙\n☀️ ранок відкрито · 🌙 вечір відкрито · ✉️ лист запечатано", reply_markup=kb(*rows)
     )
 
 
@@ -701,25 +917,24 @@ async def cb_night(cb: CallbackQuery):
     if not u or not u["paid_at"] or not morning_open(u, n):
         return
     draw = get_draw(uid, n)
-    buttons = []
+    rows = []
+    rows.append([Btn(text="🃏 Моя карта" if draw else "🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
     if not evening_open(u, n):
         footer = f"Вечірня частина відкриється о {EVENING_HOUR}:00."
-    elif not draw:
-        footer = "Ніч уже відкрита."
-        buttons.append([Btn(text="🃏 Витягнути карту", callback_data=f"draw:{n}")])
-    elif not draw["sealed_at"]:
-        footer = "Карту витягнуто, лист ще не запечатано."
-        buttons += [
-            [Btn(text="🃏 Моя карта", callback_data=f"card:{n}"), Btn(text="📜 Притча", callback_data=f"parable:{n}")],
-            [Btn(text="✍️ Записати нотатки", callback_data=f"write:{n}")],
-            [Btn(text=f"✉️ Запечатати лист на {C.MONTHS_NOM[n - 1]}", callback_data=f"seal:{n}")],
-        ]
-    else:
+    elif draw and draw["sealed_at"]:
         footer = f"✉️ Лист запечатано — він прийде 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}."
-        buttons.append([Btn(text="🃏 Моя карта", callback_data=f"card:{n}"),
-                        Btn(text="📜 Притча", callback_data=f"parable:{n}")])
-    buttons.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
-    await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*buttons))
+        if not wish_for_night(uid, n):
+            rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+    else:
+        footer = "Вечір відкрито."
+        rows.append([Btn(text="🌙 Вечірні нотатки", callback_data=f"write:{n}")])
+        if not wish_for_night(uid, n):
+            rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+        rows.append([Btn(text=f"✉️ Запечатати лист на {C.MONTHS_NOM[n - 1]}", callback_data=f"seal:{n}")])
+    if wish_for_night(uid, n):
+        footer += f"\n✨ Бажання в конверті — відкриється {reveal_label(n)}."
+    rows.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
+    await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*rows))
 
 
 @dp.callback_query(F.data.startswith("draw:"))
@@ -730,14 +945,15 @@ async def cb_draw(cb: CallbackQuery):
     if not u or not u["paid_at"]:
         await cb.answer()
         return
-    if not evening_open(u, n):
-        await cb.answer(f"Ця ніч відкриється о {EVENING_HOUR}:00 🌙", show_alert=True)
+    if not morning_open(u, n):
+        await cb.answer(f"Ця ніч відкриється о {MORNING_HOUR}:00 🌙", show_alert=True)
         return
-    if get_draw(uid, n):
-        await cb.answer("Карту цієї ночі вже витягнуто — вона в меню «Мої ночі»", show_alert=True)
+    existing = get_draw(uid, n)
+    if existing:
+        await cb.answer()
+        await send_card(uid, existing["card"], card_caption(existing["card"], C.CARDS[existing["card"]]["message"]))
         return
-    used = {r["card"] for r in db.execute("SELECT card FROM draws WHERE user_id=?", (uid,))}
-    card_id = random.SystemRandom().choice([i for i in range(len(C.CARDS)) if i not in used])
+    card_id = random.SystemRandom().randrange(len(C.CARDS))
     try:
         db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (uid, n, card_id, int(time.time())))
         db.commit()
@@ -745,21 +961,11 @@ async def cb_draw(cb: CallbackQuery):
         await cb.answer()
         return
     await cb.answer()
-    set_user(uid, writing_night=n)
-    await send_card(uid, card_id, card_caption(card_id, C.CARDS[card_id]["message"]))
-    await asyncio.sleep(1.5)
-    await send_parable(uid, n)
-    await asyncio.sleep(1)
-    await send_notes_prompt(uid, n)
-
-
-@dp.callback_query(F.data.startswith("card:"))
-async def cb_card(cb: CallbackQuery):
-    uid = cb.from_user.id
-    draw = get_draw(uid, int(cb.data.split(":")[1]))
-    await cb.answer()
-    if draw:
-        await send_card(uid, draw["card"], card_caption(draw["card"], C.CARDS[draw["card"]]["message"]))
+    earlier = db.execute(
+        "SELECT night FROM draws WHERE user_id=? AND card=? AND night!=? ORDER BY night LIMIT 1", (uid, card_id, n)
+    ).fetchone()
+    extra = C.CARD_REPEAT.format(month_dat=C.MONTHS_DAT[earlier["night"] - 1]) if earlier else ""
+    await send_card(uid, card_id, card_caption(card_id, C.CARDS[card_id]["message"], extra))
 
 
 @dp.callback_query(F.data.startswith("parable:"))
@@ -767,8 +973,9 @@ async def cb_parable(cb: CallbackQuery):
     uid = cb.from_user.id
     n = int(cb.data.split(":")[1])
     await cb.answer()
-    if get_draw(uid, n):
-        await send_parable(uid, n)
+    if is_paid(uid):
+        night = C.NIGHTS[n - 1]
+        await send_long(uid, f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}")
 
 
 @dp.callback_query(F.data.startswith("write:"))
@@ -777,15 +984,14 @@ async def cb_write(cb: CallbackQuery):
     n = int(cb.data.split(":")[1])
     u = get_user(uid)
     draw = get_draw(uid, n)
-    if not draw or draw["sealed_at"]:
+    if not u or not u["paid_at"] or not evening_open(u, n) or (draw and draw["sealed_at"]):
         await cb.answer()
         return
-    if not writing_allowed(u):
-        await cb.answer("Час для нотаток завершився 31 січня 🌙", show_alert=True)
+    if not catch_up_allowed(u):
+        await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
     await cb.answer()
-    set_user(uid, writing_night=n)
-    await send_notes_prompt(uid, n)
+    await send_evening(uid, n)
 
 
 @dp.callback_query(F.data.startswith("seal"))
@@ -794,15 +1000,18 @@ async def cb_seal(cb: CallbackQuery):
     force = cb.data.startswith("seal!")
     n = int(cb.data.split(":")[1])
     u = get_user(uid)
-    draw = get_draw(uid, n)
-    if not u or not draw:
+    if not u or not u["paid_at"]:
         await cb.answer()
+        return
+    draw = get_draw(uid, n)
+    if not draw:
+        await cb.answer("Спершу витягни карту дня 🃏 — вона ляже в лист разом із нотатками", show_alert=True)
         return
     if draw["sealed_at"]:
         await cb.answer(f"Лист уже запечатано — він прийде 1 {C.MONTHS_GEN[n - 1]} ✉️", show_alert=True)
         return
-    if not writing_allowed(u):
-        await cb.answer("Час для нотаток завершився 31 січня 🌙", show_alert=True)
+    if not catch_up_allowed(u):
+        await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
     if not force and not get_notes(uid, n):
         await cb.answer()
@@ -817,16 +1026,19 @@ async def cb_seal(cb: CallbackQuery):
     if u["writing_night"] == n:
         set_user(uid, writing_night=None)
     await cb.answer("Запечатано ✉️")
+    rows = []
+    if not wish_for_night(uid, n):
+        rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+    rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(
         uid,
-        f"✉️ Лист запечатано. Він прийде до тебе 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR} — "
-        "разом із картою цієї ночі.",
-        reply_markup=member_kb(),
+        f"✉️ Лист запечатано. Він прийде до тебе 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR} — разом із картою цієї ночі.",
+        reply_markup=kb(*rows),
     )
-    # Лист, чий день уже настав (напр., січневий після завершення гри), надсилаємо одразу
+    letter_key = "L1" if n == 1 else f"L{n}x"
     letter_due = has_sent(uid, "closing") if n == 1 else has_sent(uid, f"L{n}")
-    if letter_due and not has_sent(uid, "L1" if n == 1 else f"L{n}x"):
-        mark_sent(uid, "L1" if n == 1 else f"L{n}x")
+    if letter_due and not has_sent(uid, letter_key):
+        mark_sent(uid, letter_key)
         await bot.send_message(uid, f"1 {C.MONTHS_GEN[n - 1]} уже настало, тож ось твій лист одразу 🕯")
         await send_letter(uid, n)
 
@@ -852,8 +1064,9 @@ async def cmd_help(message: Message):
         "<b>Тестування</b>\n"
         "/test — увімкнути/вимкнути тестовий режим для себе (усі ночі відкриті, розклад не діє)\n"
         "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3), "
-        "<code>e3</code> (вечір 3), <code>closing</code>, <code>L3</code> (лист 3-ї ночі)\n"
-        "/reset_me — стерти свої карти, нотатки й розсилки\n"
+        "<code>e3</code> (вечір 3), <code>closing</code>, <code>L3</code> (лист 3-ї ночі), "
+        "<code>W3</code> (конверт бажання 3-ї ночі)\n"
+        "/reset_me — стерти свої карти, нотатки, бажання й розсилки\n"
         "/myid — твій Telegram ID"
     )
 
@@ -864,11 +1077,14 @@ async def cmd_stats(message: Message):
         return
     paid = db.execute("SELECT COUNT(*) FROM users WHERE paid_at IS NOT NULL").fetchone()[0]
     blocked = db.execute("SELECT COUNT(*) FROM users WHERE paid_at IS NOT NULL AND blocked=1").fetchone()[0]
-    lines = [f"<b>Учасниць:</b> {paid} (заблокували бота: {blocked})", "", "Ніч · карт · листів"]
+    jars = db.execute("SELECT COUNT(DISTINCT user_id) FROM wishes").fetchone()[0]
+    lines = [f"<b>Учасниць:</b> {paid} (заблокували бота: {blocked})", f"Наповнили банку бажань: {jars}",
+             "", "Ніч · карт · бажань · листів"]
     for n in range(1, 13):
         drawn = db.execute("SELECT COUNT(*) FROM draws WHERE night=?", (n,)).fetchone()[0]
+        wishes = db.execute("SELECT COUNT(*) FROM wishes WHERE night=?", (n,)).fetchone()[0]
         sealed = db.execute("SELECT COUNT(*) FROM draws WHERE night=? AND sealed_at IS NOT NULL", (n,)).fetchone()[0]
-        lines.append(f"{n} · {drawn} · {sealed}")
+        lines.append(f"{n} · {drawn} · {wishes} · {sealed}")
     await message.answer("\n".join(lines))
 
 
@@ -959,9 +1175,11 @@ async def cmd_test(message: Message):
     if new and not u["paid_at"]:
         set_user(uid, paid_at=int(time.time()), tz_offset=DEFAULT_OFFSET)
     await message.answer(
-        "🧪 Тестовий режим увімкнено: усі ночі відкриті, розклад для тебе не діє. Команди: /help"
-        if new else "Тестовий режим вимкнено."
-    , reply_markup=member_kb() if new else None)
+        "🧪 Тестовий режим увімкнено: усі ночі відкриті, розклад для тебе не діє.\n"
+        "Почни з <code>/send prologue</code> — наповни банку бажань. Решта команд: /help"
+        if new else "Тестовий режим вимкнено.",
+        reply_markup=member_kb() if new else None,
+    )
 
 
 @dp.message(Command("send"))
@@ -970,11 +1188,13 @@ async def cmd_send(message: Message):
         return
     key = (message.text or "").partition(" ")[2].strip()
     if key not in EVENT_TIME and key != "L1":
-        await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, L1…L12")
+        await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, L1…L12, W1…W12")
         return
     if key[0] == "L":
         await send_letter(message.from_user.id, int(key[1:]))
     else:
+        if key == "closing":
+            mark_sent(message.from_user.id, "closing")
         await run_event(message.from_user.id, key)
 
 
@@ -983,11 +1203,11 @@ async def cmd_reset_me(message: Message):
     if not is_admin(message):
         return
     uid = message.from_user.id
-    for table in ("draws", "notes", "sent"):
+    for table in ("draws", "notes", "wishes", "sent"):
         db.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
     db.commit()
-    set_user(uid, writing_night=None)
-    await message.answer("Твої карти, нотатки й розсилки стерто 🧹")
+    set_user(uid, writing_night=None, collecting_wishes=0)
+    await message.answer("Твої карти, нотатки, бажання й розсилки стерто 🧹")
 
 
 # ---------------------------------------------------------------- покупка
@@ -1068,7 +1288,7 @@ async def cb_check(cb: CallbackQuery):
         await cb.answer("Цей рахунок уже недійсний. Натисни «Приєднатися» ще раз.", show_alert=True)
 
 
-# ---------------------------------------------------------------- повідомлення: нотатки і час
+# ---------------------------------------------------------------- повідомлення: бажання, нотатки, час
 
 @dp.message()
 async def on_message(message: Message):
@@ -1084,29 +1304,38 @@ async def on_message(message: Message):
             return
         await apply_offset(uid, offset)
         return
+
+    kind, text, file_id = extract_content(message)
+
+    if u["collecting_wishes"]:
+        if kind not in {"text", "photo", "voice", "video_note"}:
+            await message.answer("Бажання можна покласти текстом, фото записки або голосовим 🫙")
+            return
+        have = wishes_total(uid)
+        if have >= WISHES_TOTAL:
+            set_user(uid, collecting_wishes=0)
+        else:
+            db.execute(
+                "INSERT INTO wishes (user_id, kind, text, file_id, created_at) VALUES (?,?,?,?,?)",
+                (uid, kind, text, file_id, int(time.time())),
+            )
+            db.commit()
+            have += 1
+            if have < WISHES_TOTAL:
+                await message.answer(f"🫙 Бажання {have} з {WISHES_TOTAL} у банці. Надсилай наступне.")
+            else:
+                set_user(uid, collecting_wishes=0)
+                await message.answer(esc(C.WISHES_FULL), reply_markup=member_kb())
+            return
+
     n = u["writing_night"]
     draw = get_draw(uid, n) if n else None
-    if not n or not draw or draw["sealed_at"] or not writing_allowed(u):
+    if not n or (draw and draw["sealed_at"]) or not catch_up_allowed(u):
         await message.answer(
-            "Щоб записати нотатки, відкрий потрібну ніч у меню «Мої ночі» і натисни «Записати нотатки».",
+            "Щоб записати вечірні нотатки, відкрий потрібну ніч у меню «Мої ночі» і натисни «Вечірні нотатки».",
             reply_markup=member_kb(),
         )
         return
-    kind, text, file_id = None, message.text or message.caption, None
-    if message.text:
-        kind = "text"
-    elif message.photo:
-        kind, file_id = "photo", message.photo[-1].file_id
-    elif message.voice:
-        kind, file_id = "voice", message.voice.file_id
-    elif message.video_note:
-        kind, file_id = "video_note", message.video_note.file_id
-    elif message.video:
-        kind, file_id = "video", message.video.file_id
-    elif message.audio:
-        kind, file_id = "audio", message.audio.file_id
-    elif message.document:
-        kind, file_id = "document", message.document.file_id
     if not kind:
         await message.answer("Такий формат не вдасться зберегти 🙈 Надішли текст, голосове, фото чи відео.")
         return
@@ -1117,8 +1346,8 @@ async def on_message(message: Message):
     db.commit()
     count = len(get_notes(uid, n))
     await message.answer(
-        f"✍️ Записала (у цьому листі: {count}). Можеш додати ще або запечатати.",
-        reply_markup=seal_kb(n),
+        f"✍️ Записала (у листі {C.MONTHS_GEN[n - 1]}: {count}). Можеш додати ще.",
+        reply_markup=evening_kb(uid, n),
     )
 
 
