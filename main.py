@@ -442,7 +442,6 @@ def morning_text(n: int) -> str:
     return (
         f"☀️ <b>Ранок {n}-ї ночі · {esc(night['title'])}</b>\n"
         f"<i>Ніч з {night_label(n)} · нитка {C.MONTHS_GEN[n - 1]} · {el['icon']} {el['name']}</i>\n\n"
-        f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}\n\n"
         f"{esc(night['morning_text'])}\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}"
     )
@@ -459,15 +458,26 @@ async def send_morning(user_id: int, n: int):
 def evening_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
     return (
-        f"🌙 <b>Вечір {n}-ї ночі</b>\n"
+        f"🕯 <b>Як минув твій день?</b>\n"
         f"<i>Ніч з {night_label(n)} — вона тче нитку {C.MONTHS_GEN[n - 1]}.</i>\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
         f"{esc(C.EVENING_NOTES)}"
     )
 
 
-async def send_evening(user_id: int, n: int):
+def parable_text(n: int) -> str:
+    night = C.NIGHTS[n - 1]
+    return f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}"
+
+
+async def send_evening(user_id: int, n: int, with_parable: bool = True):
+    """Вечір: спершу казка-притча, потім нотатки дня, бажання з банки і запечатування."""
     set_user(user_id, writing_night=n, collecting_wishes=0)
+    if with_parable:
+        await send_long(user_id, f"🌙 <b>Вечір {n}-ї ночі.</b> Ось казка цієї ночі.")
+        await asyncio.sleep(1)
+        await send_long(user_id, parable_text(n))
+        await asyncio.sleep(1.5)
     await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
 
 
@@ -491,7 +501,7 @@ async def send_letter(user_id: int, n: int):
     if night.get("letter_question"):
         outro = f"{outro}\n\n{night['letter_question']}"
     await bot.send_message(
-        user_id, esc(outro), reply_markup=kb([Btn(text="📜 Перечитати притчу", callback_data=f"parable:{n}")])
+        user_id, esc(outro), reply_markup=kb([Btn(text="📜 Перечитати казку", callback_data=f"parable:{n}")])
     )
 
 
@@ -922,6 +932,8 @@ async def cb_night(cb: CallbackQuery):
     draw = get_draw(uid, n)
     rows = []
     rows.append([Btn(text="🃏 Моя карта" if draw else "🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
+    if evening_open(u, n):
+        rows.append([Btn(text="📜 Казка ночі", callback_data=f"parable:{n}")])
     if not evening_open(u, n):
         footer = f"Вечірня частина відкриється о {EVENING_HOUR}:00."
     elif draw and draw["sealed_at"]:
@@ -977,8 +989,7 @@ async def cb_parable(cb: CallbackQuery):
     n = int(cb.data.split(":")[1])
     await cb.answer()
     if is_paid(uid):
-        night = C.NIGHTS[n - 1]
-        await send_long(uid, f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}")
+        await send_long(uid, parable_text(n))
 
 
 @dp.callback_query(F.data.startswith("write:"))
@@ -994,7 +1005,7 @@ async def cb_write(cb: CallbackQuery):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
     await cb.answer()
-    await send_evening(uid, n)
+    await send_evening(uid, n, with_parable=False)
 
 
 async def send_seal_check(uid: int, n: int):
