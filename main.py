@@ -577,7 +577,14 @@ async def catch_up(user_id: int):
     if "prologue" in due and now < EVENT_TIME["closing"]:
         await send_long(user_id, f"🕯 {esc(C.PROLOGUE)}")
     if not opened and "prologue" not in due:
-        await bot.send_message(user_id, esc(C.BEFORE_START), reply_markup=member_kb())
+        await bot.send_message(
+            user_id,
+            esc(C.BEFORE_START),
+            reply_markup=kb(
+                [Btn(text="🫙 Наповнити банку бажань", callback_data="jar_add")],
+                [Btn(text="📖 Як це працює", callback_data="how"), Btn(text="🕰 Мій час", callback_data="tzmenu")],
+            ),
+        )
         return
     if opened:
         await bot.send_message(
@@ -803,10 +810,6 @@ async def cb_jar(cb: CallbackQuery):
         return
     total, drawn = wishes_total(uid), wishes_drawn(uid)
     in_jar = total - drawn
-    prologue_open = bool(u["test_mode"]) or local_now(u) >= EVENT_TIME["prologue"]
-    if not prologue_open:
-        await bot.send_message(uid, "🫙 Банку бажань ти наповниш 24 грудня, у пролог гри.", reply_markup=member_kb())
-        return
     text = f"🫙 <b>Банка бажань</b>\n\nУсього бажань: {total} з {WISHES_TOTAL}\nУ банці: {in_jar}\nУ конвертах місяців: {drawn}"
     rows = []
     if total < WISHES_TOTAL:
@@ -994,6 +997,31 @@ async def cb_write(cb: CallbackQuery):
     await send_evening(uid, n)
 
 
+async def send_seal_check(uid: int, n: int):
+    """Перед запечатуванням нагадуємо, що має бути в конверті."""
+    notes = get_notes(uid, n)
+    words = sum(1 for x in notes if x["kind"] in ("text", "voice", "audio"))
+    media = sum(1 for x in notes if x["kind"] in ("photo", "video", "video_note", "document"))
+    wish = wish_for_night(uid, n)
+    ok, no = "✅", "▫️"
+    lines = [
+        f"✉️ <b>Перш ніж запечатати лист на {C.MONTHS_NOM[n - 1]}</b>, перевір, чи нічого не забула:",
+        "",
+        f"{ok} Карта дня",
+        f"{ok if words else no} Нотатки дня" + (f" ({words})" if words else " — ще порожньо"),
+        f"{ok if media else no} Фото" + (f" ({media})" if media else " — немає"),
+        f"{ok if wish else no} Бажання з банки" + (" — у конверті" if wish else " — ще не витягнуто"),
+        "",
+        "Після запечатування дописати вже не вийде.",
+    ]
+    rows = []
+    if not wish:
+        rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+    rows.append([Btn(text="✍️ Додати нотатки чи фото", callback_data=f"write:{n}")])
+    rows.append([Btn(text="✉️ Усе є, запечатати", callback_data=f"seal!:{n}")])
+    await bot.send_message(uid, "\n".join(lines), reply_markup=kb(*rows))
+
+
 @dp.callback_query(F.data.startswith("seal"))
 async def cb_seal(cb: CallbackQuery):
     uid = cb.from_user.id
@@ -1013,13 +1041,9 @@ async def cb_seal(cb: CallbackQuery):
     if not catch_up_allowed(u):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
-    if not force and not get_notes(uid, n):
+    if not force:
         await cb.answer()
-        await bot.send_message(
-            uid,
-            "Ти ще нічого не записала цієї ночі. Напиши кілька слів — або запечатай лист лише з картою.",
-            reply_markup=kb([Btn(text="✉️ Запечатати лише з картою", callback_data=f"seal!:{n}")]),
-        )
+        await send_seal_check(uid, n)
         return
     db.execute("UPDATE draws SET sealed_at=? WHERE user_id=? AND night=?", (int(time.time()), uid, n))
     db.commit()
