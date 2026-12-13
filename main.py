@@ -193,6 +193,13 @@ db.executescript(
         night INTEGER,
         drawn_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS tales (
+        user_id INTEGER NOT NULL,
+        night INTEGER NOT NULL,
+        idx INTEGER NOT NULL,
+        picked_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, night)
+    );
     CREATE TABLE IF NOT EXISTS sent (
         user_id INTEGER NOT NULL,
         key TEXT NOT NULL,
@@ -465,19 +472,57 @@ def evening_text(n: int) -> str:
     )
 
 
-def parable_text(n: int) -> str:
-    night = C.NIGHTS[n - 1]
-    return f"📜 <b>{esc(night['parable_title'])}</b>\n\n{esc(night['parable'])}"
+YARN_COUNT = 7
+
+
+def tales_ready(n: int) -> list[int]:
+    """Індекси казок ночі, у яких уже є текст."""
+    return [i for i, t in enumerate(C.TALES.get(n, [])) if t.get("text", "").strip()]
+
+
+def tale_pick(uid: int, n: int) -> int | None:
+    row = db.execute("SELECT idx FROM tales WHERE user_id=? AND night=?", (uid, n)).fetchone()
+    return row["idx"] if row else None
+
+
+def tale_text(n: int, idx: int) -> str:
+    t = C.TALES[n][idx]
+    source = f"\n<i>{esc(t['source'])}</i>" if t.get("source") else ""
+    return f"📜 <b>{esc(t['title'])}</b>{source}\n\n{esc(t['text'])}"
+
+
+def yarn_kb(n: int) -> InlineKeyboardMarkup:
+    balls = [Btn(text="🧶", callback_data=f"yarn:{n}:{i}") for i in range(YARN_COUNT)]
+    return kb(balls[:4], balls[4:])
+
+
+async def send_yarn_picker(user_id: int, n: int):
+    await bot.send_message(user_id, esc(C.YARN_PICK), reply_markup=yarn_kb(n))
+
+
+async def send_tale_or_picker(user_id: int, n: int, then_evening: bool = False):
+    """Показує казку учасниці або пропонує витягнути клубок, якщо ще не тягнула."""
+    idx = tale_pick(user_id, n)
+    if idx is not None:
+        await send_long(user_id, tale_text(n, idx))
+    elif tales_ready(n):
+        await send_yarn_picker(user_id, n)
+        return
+    else:
+        await send_long(user_id, esc(C.TALE_MISSING))
+    if then_evening:
+        await asyncio.sleep(1.5)
+        await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
 
 
 async def send_evening(user_id: int, n: int, with_parable: bool = True):
-    """Вечір: спершу казка-притча, потім нотатки дня, бажання з банки і запечатування."""
+    """Вечір: спершу казка з клубка пряхи, потім нотатки дня, бажання з банки і запечатування."""
     set_user(user_id, writing_night=n, collecting_wishes=0)
     if with_parable:
-        await send_long(user_id, f"🌙 <b>Вечір {n}-ї ночі.</b> Ось казка цієї ночі.")
+        await send_long(user_id, f"🌙 <b>Вечір {n}-ї ночі.</b>")
         await asyncio.sleep(1)
-        await send_long(user_id, parable_text(n))
-        await asyncio.sleep(1.5)
+        await send_tale_or_picker(user_id, n, then_evening=True)
+        return
     await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
 
 
@@ -989,7 +1034,43 @@ async def cb_parable(cb: CallbackQuery):
     n = int(cb.data.split(":")[1])
     await cb.answer()
     if is_paid(uid):
-        await send_long(uid, parable_text(n))
+        await send_tale_or_picker(uid, n)
+
+
+@dp.callback_query(F.data.startswith("yarn:"))
+async def cb_yarn(cb: CallbackQuery):
+    uid = cb.from_user.id
+    n = int(cb.data.split(":")[1])
+    u = get_user(uid)
+    if not u or not u["paid_at"] or not evening_open(u, n):
+        await cb.answer()
+        return
+    if tale_pick(uid, n) is not None:
+        await cb.answer("Твій клубок цієї ночі вже розмотано 🧶")
+        await send_long(uid, tale_text(n, tale_pick(uid, n)))
+        return
+    ready = tales_ready(n)
+    if not ready:
+        await cb.answer()
+        await send_long(uid, esc(C.TALE_MISSING))
+        return
+    # Клубок обирає учасниця, а казку в ньому — доля: справжній випадок
+    idx = random.SystemRandom().choice(ready)
+    try:
+        db.execute("INSERT INTO tales (user_id, night, idx, picked_at) VALUES (?,?,?,?)", (uid, n, idx, int(time.time())))
+        db.commit()
+    except sqlite3.IntegrityError:
+        await cb.answer()
+        return
+    await cb.answer("Клубок розмотується… 🧶")
+    await bot.send_message(uid, esc(C.YARN_UNWIND))
+    await asyncio.sleep(1.5)
+    await send_long(uid, tale_text(n, idx))
+    draw = get_draw(uid, n)
+    if not (draw and draw["sealed_at"]) and catch_up_allowed(u):
+        set_user(uid, writing_night=n, collecting_wishes=0)
+        await asyncio.sleep(1.5)
+        await bot.send_message(uid, evening_text(n), reply_markup=evening_kb(uid, n))
 
 
 @dp.callback_query(F.data.startswith("write:"))
@@ -1238,7 +1319,7 @@ async def cmd_reset_me(message: Message):
     if not is_admin(message):
         return
     uid = message.from_user.id
-    for table in ("draws", "notes", "wishes", "sent"):
+    for table in ("draws", "notes", "wishes", "sent", "tales"):
         db.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
     db.commit()
     set_user(uid, writing_night=None, collecting_wishes=0)
