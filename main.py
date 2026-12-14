@@ -15,7 +15,7 @@
   24.12 19:00          пролог + банка бажань (13 бажань)
   25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
   25.12–5.01 19:00     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
-  6.01 10:00           завершення: полотно року, 13-те бажання, лист січня
+  6.01 10:00           завершення: карти року, 13-те бажання, лист січня
   1 число 10:00        лист місяця (нотатки, фото, карта)
   останній день 19:00  конверт місяця: бажання, витягнуте наосліп
 """
@@ -448,7 +448,7 @@ def morning_text(n: int) -> str:
     el = element_of(n)
     return (
         f"☀️ <b>Ранок {n}-ї ночі · {esc(night['title'])}</b>\n"
-        f"<i>Ніч з {night_label(n)} · нитка {C.MONTHS_GEN[n - 1]} · {el['icon']} {el['name']}</i>\n\n"
+        f"<i>Ніч з {night_label(n)} · {C.MONTHS_NOM[n - 1]} · {el['icon']} {el['name']}</i>\n\n"
         f"{esc(night['morning_text'])}\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}"
     )
@@ -466,7 +466,7 @@ def evening_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
     return (
         f"🌙 <b>Як минув твій день?</b>\n"
-        f"<i>Ніч з {night_label(n)} — вона тче нитку {C.MONTHS_GEN[n - 1]}.</i>\n\n"
+        f"<i>Ніч з {night_label(n)} — вона належить {C.MONTHS_DAT[n - 1]}.</i>\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
         f"{esc(C.EVENING_NOTES)}"
     )
@@ -492,7 +492,7 @@ def tale_text(n: int, idx: int) -> str:
 
 
 def yarn_kb(n: int) -> InlineKeyboardMarkup:
-    balls = [Btn(text="🧶", callback_data=f"yarn:{n}:{i}") for i in range(YARN_COUNT)]
+    balls = [Btn(text="⭐", callback_data=f"yarn:{n}:{i}") for i in range(YARN_COUNT)]
     return kb(balls[:4], balls[4:])
 
 
@@ -501,7 +501,7 @@ async def send_yarn_picker(user_id: int, n: int):
 
 
 async def send_tale_or_picker(user_id: int, n: int, then_evening: bool = False):
-    """Показує казку учасниці або пропонує витягнути клубок, якщо ще не тягнула."""
+    """Показує казку учасниці або пропонує торкнутися зірки, якщо ще не обирала."""
     idx = tale_pick(user_id, n)
     if idx is not None:
         await send_long(user_id, tale_text(n, idx))
@@ -516,7 +516,7 @@ async def send_tale_or_picker(user_id: int, n: int, then_evening: bool = False):
 
 
 async def send_evening(user_id: int, n: int, with_parable: bool = True):
-    """Вечір: спершу казка з клубка пряхи, потім нотатки дня, бажання з банки і запечатування."""
+    """Вечір: спершу казка від зірки, потім нотатки дня, бажання з банки і запечатування."""
     set_user(user_id, writing_night=n, collecting_wishes=0)
     if with_parable:
         await send_long(user_id, f"🌙 <b>Вечір {n}-ї ночі.</b>")
@@ -579,7 +579,7 @@ async def send_closing(user_id: int):
     lines = []
     for n in range(1, 13):
         draw = get_draw(user_id, n)
-        card = C.CARDS[draw["card"]]["name"] if draw else "нитка не випрядена"
+        card = C.CARDS[draw["card"]]["name"] if draw else "карту не витягнуто"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
     await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines) + f"\n\n{esc(C.CLOSING_AFTER)}")
     await maybe_reveal_13th(user_id)
@@ -1046,7 +1046,7 @@ async def cb_yarn(cb: CallbackQuery):
         await cb.answer()
         return
     if tale_pick(uid, n) is not None:
-        await cb.answer("Твій клубок цієї ночі вже розмотано 🧶")
+        await cb.answer("Твоя зірка цієї ночі вже засвітилась ⭐")
         await send_long(uid, tale_text(n, tale_pick(uid, n)))
         return
     ready = tales_ready(n)
@@ -1054,7 +1054,7 @@ async def cb_yarn(cb: CallbackQuery):
         await cb.answer()
         await send_long(uid, esc(C.TALE_MISSING))
         return
-    # Клубок обирає учасниця, а казку в ньому — доля: справжній випадок
+    # Зірку обирає учасниця, а казку за нею — доля: справжній випадок
     idx = random.SystemRandom().choice(ready)
     try:
         db.execute("INSERT INTO tales (user_id, night, idx, picked_at) VALUES (?,?,?,?)", (uid, n, idx, int(time.time())))
@@ -1062,7 +1062,7 @@ async def cb_yarn(cb: CallbackQuery):
     except sqlite3.IntegrityError:
         await cb.answer()
         return
-    await cb.answer("Клубок розмотується… 🧶")
+    await cb.answer("Зірка спалахує… ⭐")
     await bot.send_message(uid, esc(C.YARN_UNWIND))
     await asyncio.sleep(1.5)
     await send_long(uid, tale_text(n, idx))
