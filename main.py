@@ -461,12 +461,14 @@ def tz_kb() -> InlineKeyboardMarkup:
 
 
 def evening_kb(uid: int, n: int) -> InlineKeyboardMarkup:
-    rows = []
+    rows = [[Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")]]
     if not get_draw(uid, n):
-        rows.append([Btn(text="🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
+        rows.append([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     if not wish_for_night(uid, n):
-        rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
-    rows.append([Btn(text=f"✉️ Запечатати лист на {C.MONTHS_NOM[n - 1]}", callback_data=f"seal:{n}")])
+        rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
+    if tale_pick(uid, n) is None and chest_left(uid):
+        rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
+    rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     return kb(*rows)
 
 
@@ -487,12 +489,15 @@ def morning_text(n: int) -> str:
     )
 
 
+def morning_kb(uid: int, n: int) -> InlineKeyboardMarkup:
+    rows = [[Btn(text="📖 Про що цей день", callback_data=f"arch:{n}")]]
+    rows.append([Btn(text="🖼 Моя картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
+    return kb(*rows)
+
+
 async def send_morning(user_id: int, n: int):
-    buttons = []
-    if not get_draw(user_id, n):
-        buttons.append([Btn(text="🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
-    buttons.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
-    await send_long(user_id, morning_text(n), reply_markup=kb(*buttons))
+    text = C.MORNING_GREETING.format(n=n, title=C.NIGHTS[n - 1]["title"])
+    await bot.send_message(user_id, esc(text), reply_markup=morning_kb(user_id, n))
 
 
 def evening_text(n: int) -> str:
@@ -543,17 +548,16 @@ async def send_tale_or_picker(user_id: int, n: int, then_evening: bool = False):
     else:
         await send_long(user_id, esc(C.TALE_MISSING))
     if then_evening:
-        await asyncio.sleep(1.5)
-        await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
+        await asyncio.sleep(1)
+        await bot.send_message(user_id, "Що ще хочеш зробити цього вечора?", reply_markup=evening_kb(user_id, n))
 
 
 async def send_evening(user_id: int, n: int, with_parable: bool = True):
-    """Вечір: спершу історія зі скрині мудрості, потім нотатки дня, бажання з банки і запечатування."""
+    """Вечірнє нагадування: нотатки, бажання, за бажанням скриня, запечатування. Будь-що в будь-якому порядку."""
     set_user(user_id, writing_night=n, collecting_wishes=0)
     if with_parable:
-        await send_long(user_id, f"🌙 <b>Вечір {n}-ї ночі.</b>")
-        await asyncio.sleep(1)
-        await send_tale_or_picker(user_id, n, then_evening=True)
+        text = C.EVENING_MENU.format(n=n, month_gen=C.MONTHS_GEN[n - 1])
+        await bot.send_message(user_id, esc(text), reply_markup=evening_kb(user_id, n))
         return
     await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
 
@@ -607,14 +611,98 @@ async def maybe_reveal_13th(user_id: int):
         await send_stored(user_id, wish)
 
 
+STOPWORDS = set("""
+і й та а але або чи що щоб як коли де куди звідки тому тоді там тут теж також ще вже лише тільки навіть дуже
+так ні не ні́ без для від до на по за під над при про через між із зі з у в о об ось оце це цей ця ці цього цієї цих
+той та те ті того тієї тих мене мені мною тебе тобі тобою його йому ним неї їй нею нас нам нами вас вам вами їх їм ними
+мій моя моє мої мого моєї моїх твій твоя твоє твої свій своя своє свої себе собі собою
+я ти він вона воно ми ви вони був була було були буде будуть бути є була б би би ж же ну от аж хоч хоча
+який яка яке які якої якого яких весь вся все всі всього всієї всіх сьогодні вчора завтра день дня дні днів
+дуже трохи багато мало більше менше можна треба потрібно хочу хочеться було знову просто зараз потім
+""".split())
+
+EMOTIONS = [
+    ("радості", ("радіс", "радо", "щаст", "весел", "тішу", "тішил", "втіх")),
+    ("спокою", ("спок", "тиш", "умиротв", "гармоні")),
+    ("вдячності", ("вдячн", "дякую", "дякувал")),
+    ("любові й тепла", ("люб", "ніжн", "тепл", "обійм")),
+    ("втоми", ("втом", "висна", "виснаж", "змуч", "сонн")),
+    ("тривоги", ("трив", "хвилюв", "страх", "боюс", "боял", "напруж")),
+    ("смутку", ("сум", "сльоз", "плак", "плач", "туг")),
+    ("злості й роздратування", ("злі", "злост", "злюс", "роздрат", "бісил", "бішу", "гнів")),
+    ("надії", ("наді", "мрі", "віру", "вірю")),
+    ("легкості й свободи", ("легк", "вільн", "свобод", "простор")),
+]
+
+
+def build_portrait(user_id: int) -> str | None:
+    """Персональний підсумок гри з того, що учасниця сама записала. Без оцінок і діагнозів."""
+    draws = db.execute("SELECT * FROM draws WHERE user_id=? ORDER BY night", (user_id,)).fetchall()
+    notes = db.execute("SELECT * FROM notes WHERE user_id=?", (user_id,)).fetchall()
+    if not draws and not notes:
+        return None
+    sealed = sum(1 for d in draws if d["sealed_at"])
+    nights = len({d["night"] for d in draws} | {x["night"] for x in notes})
+    parts = [f"Ти пройшла {nights} з 12 ночей і запечатала {sealed} {'конверт' if sealed == 1 else 'конверти' if 2 <= sealed <= 4 else 'конвертів'}."]
+
+    words_by_night: dict[int, int] = {}
+    counts: dict[str, int] = {}
+    emo: dict[str, int] = {}
+    for x in notes:
+        if not x["text"]:
+            continue
+        tokens = re.findall(r"[а-щьюяґєіїʼ'’-]+", x["text"].lower())
+        words_by_night[x["night"]] = words_by_night.get(x["night"], 0) + len(tokens)
+        for t in tokens:
+            t = t.strip("-'’ʼ")
+            for name, stems in EMOTIONS:
+                if t.startswith(stems):
+                    emo[name] = emo.get(name, 0) + 1
+            if len(t) >= 5 and t not in STOPWORDS:
+                counts[t] = counts.get(t, 0) + 1
+
+    top = [w for w, c in sorted(counts.items(), key=lambda kv: -kv[1]) if c >= 2][:3]
+    if top:
+        parts.append("Слова, які найчастіше поверталися у твоїх нотатках: " + ", ".join(f"«{w}»" for w in top) + ". Можливо, вони про те, що для тебе зараз найважливіше.")
+    top_emo = [name for name, c in sorted(emo.items(), key=lambda kv: -kv[1])][:2]
+    if top_emo:
+        parts.append("Найбільше в твоїх записах було " + " і ".join(top_emo) + ".")
+    if words_by_night and len(words_by_night) >= 2:
+        n = max(words_by_night, key=words_by_night.get)
+        parts.append(f"Найбільше слів ти написала в ніч, що належить {C.MONTHS_DAT[n - 1]}. Схоже, тоді щось важливе просилося назовні. Перечитай цей лист 1 {C.MONTHS_GEN[n - 1]} особливо уважно.")
+    photos = sum(1 for x in notes if x["kind"] in ("photo", "video", "video_note"))
+    voices = sum(1 for x in notes if x["kind"] in ("voice", "audio"))
+    if photos >= 2:
+        parts.append(f"Ти зберегла {photos} фото й відео: ти вмієш ловити мить очима.")
+    if voices >= 2:
+        parts.append(f"А ще {voices} голосових: твій голос теж чекатиме на тебе в листах.")
+    seen: dict[int, list[int]] = {}
+    for d in draws:
+        seen.setdefault(d["card"], []).append(d["night"])
+    for card, ns in seen.items():
+        if len(ns) >= 2:
+            months = " і ".join(C.MONTHS_DAT[k - 1] for k in ns[:2])
+            parts.append(f"Картина «{C.CARDS[card]['title']}» приходила до тебе двічі, у ночі, що належать {months}. Можливо, в ній є підказка, до якої варто повернутися.")
+            break
+    if not any(x["text"] for x in notes):
+        parts.append("Ти проходила ці ночі здебільшого мовчки. Іноді тиша каже більше за слова, і твої картини збережуть цей рік за тебе.")
+    return "\n\n".join(parts)
+
+
 async def send_closing(user_id: int):
     lines = []
     for n in range(1, 13):
         draw = get_draw(user_id, n)
         card = card_signature(draw["card"]) if draw else "карту не витягнуто"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
-    await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines) + f"\n\n{esc(C.CLOSING_AFTER)}")
+    await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines))
+    portrait = build_portrait(user_id)
+    if portrait:
+        await asyncio.sleep(1.5)
+        await send_long(user_id, f"🌿 <b>{esc(C.PORTRAIT_TITLE)}</b>\n\n{esc(portrait)}")
+    await asyncio.sleep(1.5)
     await maybe_reveal_13th(user_id)
+    await send_long(user_id, esc(C.CLOSING_AFTER))
     draw1 = get_draw(user_id, 1)
     if draw1 and draw1["sealed_at"] and not has_sent(user_id, "L1"):
         mark_sent(user_id, "L1")
@@ -929,13 +1017,13 @@ async def cb_jar_reset(cb: CallbackQuery):
 @dp.callback_query(F.data.startswith("wish:"))
 async def cb_wish(cb: CallbackQuery):
     uid = cb.from_user.id
-    n = int(cb.data.split(":")[1])
+    n = int(cb.data.split(":")[-1])
     u = get_user(uid)
     if not u or not u["paid_at"]:
         await cb.answer()
         return
-    if not evening_open(u, n):
-        await cb.answer(f"Бажання цієї ночі витягаємо ввечері, після {EVENING_HOUR}:00 🌙", show_alert=True)
+    if not morning_open(u, n):
+        await cb.answer("Цей день ще не настав 🌙", show_alert=True)
         return
     if wish_for_night(uid, n):
         await cb.answer(f"Бажання для {C.MONTHS_GEN[n - 1]} вже в конверті ✨", show_alert=True)
@@ -949,6 +1037,11 @@ async def cb_wish(cb: CallbackQuery):
         await bot.send_message(
             uid, esc(C.WISHES_EMPTY), reply_markup=kb([Btn(text="➕ Покласти бажання в банку", callback_data="jar_add")])
         )
+        return
+    if not cb.data.startswith("wish:go:"):
+        await cb.answer()
+        invite = C.WISH_INVITE.format(month_gen=C.MONTHS_GEN[n - 1])
+        await bot.send_message(uid, esc(invite), reply_markup=kb([Btn(text="🫙 Опустити руку в банку", callback_data=f"wish:go:{n}")]))
         return
     wish = random.SystemRandom().choice(jar)
     cur = db.execute(
@@ -988,13 +1081,13 @@ async def cb_nights(cb: CallbackQuery):
         if not morning_open(u, n):
             continue
         draw = get_draw(uid, n)
-        icon = "✉️" if draw and draw["sealed_at"] else "🌙" if evening_open(u, n) else "☀️"
+        icon = "✉️" if draw and draw["sealed_at"] else "🌙"
         rows.append([Btn(text=f"{icon} Ніч {n} · {C.NIGHTS[n - 1]['title']}", callback_data=f"night:{n}")])
     if not rows:
         await bot.send_message(uid, esc(C.BEFORE_START), reply_markup=member_kb())
         return
     await bot.send_message(
-        uid, "Твої ночі 🌙\n☀️ ранок відкрито · 🌙 вечір відкрито · ✉️ лист запечатано", reply_markup=kb(*rows)
+        uid, "Твої ночі 🌙\n🌙 день відкрито · ✉️ конверт запечатано", reply_markup=kb(*rows)
     )
 
 
@@ -1008,25 +1101,37 @@ async def cb_night(cb: CallbackQuery):
         return
     draw = get_draw(uid, n)
     rows = []
-    rows.append([Btn(text="🃏 Моя карта" if draw else "🃏 Витягнути карту дня", callback_data=f"draw:{n}")])
-    if evening_open(u, n):
-        rows.append([Btn(text="📜 Історія ночі", callback_data=f"parable:{n}")])
-    if not evening_open(u, n):
-        footer = f"Вечірня частина відкриється о {EVENING_HOUR}:00."
-    elif draw and draw["sealed_at"]:
-        footer = f"✉️ Лист запечатано — він прийде 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}."
+    rows.append([Btn(text="🖼 Моя картина дня" if draw else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
+    if tale_pick(uid, n) is not None:
+        rows.append([Btn(text="📜 Історія зі скрині", callback_data=f"parable:{n}")])
+    if draw and draw["sealed_at"]:
+        footer = f"✉️ Конверт запечатано — лист прийде 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}."
         if not wish_for_night(uid, n):
-            rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+            rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
     else:
-        footer = "Вечір відкрито."
-        rows.append([Btn(text="🌙 Вечірні нотатки", callback_data=f"write:{n}")])
+        footer = "День відкрито: усе можна робити в будь-якому порядку."
+        rows.append([Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")])
         if not wish_for_night(uid, n):
-            rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
-        rows.append([Btn(text=f"✉️ Запечатати лист на {C.MONTHS_NOM[n - 1]}", callback_data=f"seal:{n}")])
+            rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
+        if tale_pick(uid, n) is None and chest_left(uid):
+            rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
+        rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     if wish_for_night(uid, n):
         footer += f"\n✨ Бажання в конверті — відкриється {reveal_label(n)}."
     rows.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
     await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*rows))
+
+
+@dp.callback_query(F.data.startswith("arch:"))
+async def cb_arch(cb: CallbackQuery):
+    uid = cb.from_user.id
+    n = int(cb.data.split(":")[1])
+    await cb.answer()
+    u = get_user(uid)
+    if not u or not u["paid_at"] or not morning_open(u, n):
+        return
+    rows = [] if get_draw(uid, n) else [[Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")]]
+    await send_long(uid, morning_text(n), reply_markup=kb(*rows) if rows else None)
 
 
 @dp.callback_query(F.data.startswith("draw:"))
@@ -1057,6 +1162,8 @@ async def cb_draw(cb: CallbackQuery):
         "SELECT night FROM draws WHERE user_id=? AND card=? AND night!=? ORDER BY night LIMIT 1", (uid, card_id, n)
     ).fetchone()
     extra = C.CARD_REPEAT.format(month_dat=C.MONTHS_DAT[earlier["night"] - 1]) if earlier else ""
+    await bot.send_message(uid, esc(C.CARD_INTRO))
+    await asyncio.sleep(2)
     await send_card(uid, card_id, card_caption(card_id, C.CARD_PROMPT, extra))
 
 
@@ -1074,7 +1181,7 @@ async def cb_chest(cb: CallbackQuery):
     uid = cb.from_user.id
     n = int(cb.data.split(":")[1])
     u = get_user(uid)
-    if not u or not u["paid_at"] or not evening_open(u, n):
+    if not u or not u["paid_at"] or not morning_open(u, n):
         await cb.answer()
         return
     if tale_pick(uid, n) is not None:
@@ -1101,8 +1208,8 @@ async def cb_chest(cb: CallbackQuery):
     draw = get_draw(uid, n)
     if not (draw and draw["sealed_at"]) and catch_up_allowed(u):
         set_user(uid, writing_night=n, collecting_wishes=0)
-        await asyncio.sleep(1.5)
-        await bot.send_message(uid, evening_text(n), reply_markup=evening_kb(uid, n))
+        await asyncio.sleep(1)
+        await bot.send_message(uid, "Що ще хочеш зробити цього вечора?", reply_markup=evening_kb(uid, n))
 
 
 @dp.callback_query(F.data.startswith("write:"))
@@ -1111,7 +1218,7 @@ async def cb_write(cb: CallbackQuery):
     n = int(cb.data.split(":")[1])
     u = get_user(uid)
     draw = get_draw(uid, n)
-    if not u or not u["paid_at"] or not evening_open(u, n) or (draw and draw["sealed_at"]):
+    if not u or not u["paid_at"] or not morning_open(u, n) or (draw and draw["sealed_at"]):
         await cb.answer()
         return
     if not catch_up_allowed(u):
