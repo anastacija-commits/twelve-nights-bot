@@ -490,13 +490,13 @@ def morning_text(n: int) -> str:
 
 
 def morning_kb(uid: int, n: int) -> InlineKeyboardMarkup:
-    rows = [[Btn(text="📖 Про що цей день", callback_data=f"arch:{n}")]]
+    rows = [[Btn(text="📖 Налаштування на день", callback_data=f"arch:{n}")]]
     rows.append([Btn(text="🖼 Моя картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     return kb(*rows)
 
 
 async def send_morning(user_id: int, n: int):
-    text = C.MORNING_GREETING.format(n=n, title=C.NIGHTS[n - 1]["title"])
+    text = C.MORNING_GREETING.format(n=n)
     await bot.send_message(user_id, esc(text), reply_markup=morning_kb(user_id, n))
 
 
