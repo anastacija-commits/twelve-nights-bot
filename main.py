@@ -36,9 +36,10 @@ import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramForbiddenError
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     FSInputFile,
     InlineKeyboardButton as Btn,
@@ -70,7 +71,8 @@ OFFER_URL = os.environ.get("OFFER_URL", "").strip() or (
     "%D1%96nformac%D1%96jno-konsultac%D1%96jnih-poslug-10-14"
 )
 DB_PATH = os.environ.get("DB_PATH") or ("/data/bot.db" if os.path.isdir("/data") else "bot.db")
-CARDS_DIR = Path(__file__).parent / "cards"
+MET_API = "https://collectionapi.metmuseum.org/public/collection/v1/objects/"
+HTTP_HEADERS = {"User-Agent": "twelve-nights-bot/1.0 (Telegram bot; art cards from The Met Open Access)"}
 
 MONO_API = "https://api.monobank.ua/api/merchant"
 INVOICE_VALIDITY = 3600
@@ -141,6 +143,7 @@ http: aiohttp.ClientSession | None = None
 bot_username = ""
 polling_tasks: dict[str, asyncio.Task] = {}
 card_file_ids: dict[int, str] = {}
+card_image_urls: dict[int, str | None] = {}
 esc = html.escape
 
 # ---------------------------------------------------------------- база даних
@@ -374,22 +377,51 @@ async def user_label(user_id: int) -> str:
         return f"ID <code>{user_id}</code>"
 
 
+async def card_image_url(card_id: int, refresh: bool = False) -> str | None:
+    """Посилання на зображення картини з відкритої колекції The Met (лише суспільне надбання)."""
+    if card_id in card_image_urls and not refresh:
+        return card_image_urls[card_id]
+    url = None
+    try:
+        async with http.get(f"{MET_API}{C.CARDS[card_id]['met_id']}", headers=HTTP_HEADERS) as resp:
+            data = await resp.json(content_type=None)
+        if resp.status == 200 and data.get("isPublicDomain"):
+            url = data.get("primaryImageSmall") or data.get("primaryImage") or None
+    except Exception:
+        log.exception("Met API для карти %s", card_id)
+        return None  # не кешуємо збій мережі
+    card_image_urls[card_id] = url
+    return url
+
+
 async def send_card(chat_id: int, card_id: int, caption: str):
-    path = CARDS_DIR / f"{card_id:02d}.jpg"
     if card_id in card_file_ids:
         await bot.send_photo(chat_id, card_file_ids[card_id], caption=caption)
-    elif path.exists():
-        msg = await bot.send_photo(chat_id, FSInputFile(path), caption=caption)
-        card_file_ids[card_id] = msg.photo[-1].file_id
-    else:
+        return
+    url = await card_image_url(card_id) if http else None
+    if not url:
         await bot.send_message(chat_id, caption)
+        return
+    try:
+        msg = await bot.send_photo(chat_id, url, caption=caption)
+    except TelegramBadRequest:
+        # Telegram не зміг сам завантажити картинку — завантажуємо й надсилаємо файлом
+        async with http.get(url, headers=HTTP_HEADERS) as resp:
+            data = await resp.read()
+        msg = await bot.send_photo(chat_id, BufferedInputFile(data, filename="card.jpg"), caption=caption)
+    card_file_ids[card_id] = msg.photo[-1].file_id
 
 
-def card_caption(card_id: int, body: str, extra: str = "") -> str:
+def card_signature(card_id: int) -> str:
     card = C.CARDS[card_id]
-    caption = f"🃏 <b>{esc(card['name'])}</b>\n\n{esc(body)}"
+    return f"«{card['title']}», {card['artist']}, {card['year']}"
+
+
+def card_caption(card_id: int, body: str, extra: str = "", header: str = "Твоя карта дня") -> str:
+    caption = f"🖼 <b>{esc(header)}</b>\n\n{esc(body)}"
     if extra:
         caption += f"\n\n<i>{esc(extra)}</i>"
+    caption += f"\n\n<tg-spoiler>{esc(card_signature(card_id))}</tg-spoiler>"
     return caption if len(caption) <= 1024 else caption[:1020] + "…"
 
 
@@ -541,7 +573,7 @@ async def send_letter(user_id: int, n: int):
     for note in notes:
         await send_stored(user_id, note)
         await asyncio.sleep(0.05)
-    await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARDS[draw["card"]]["month_line"]))
+    await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Карта цього місяця"))
     outro = C.LETTER_OUTRO
     if night.get("letter_question"):
         outro = f"{outro}\n\n{night['letter_question']}"
@@ -579,7 +611,7 @@ async def send_closing(user_id: int):
     lines = []
     for n in range(1, 13):
         draw = get_draw(user_id, n)
-        card = C.CARDS[draw["card"]]["name"] if draw else "карту не витягнуто"
+        card = card_signature(draw["card"]) if draw else "карту не витягнуто"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
     await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines) + f"\n\n{esc(C.CLOSING_AFTER)}")
     await maybe_reveal_13th(user_id)
@@ -1011,7 +1043,7 @@ async def cb_draw(cb: CallbackQuery):
     existing = get_draw(uid, n)
     if existing:
         await cb.answer()
-        await send_card(uid, existing["card"], card_caption(existing["card"], C.CARDS[existing["card"]]["message"]))
+        await send_card(uid, existing["card"], card_caption(existing["card"], C.CARD_PROMPT))
         return
     card_id = random.SystemRandom().randrange(len(C.CARDS))
     try:
@@ -1025,7 +1057,7 @@ async def cb_draw(cb: CallbackQuery):
         "SELECT night FROM draws WHERE user_id=? AND card=? AND night!=? ORDER BY night LIMIT 1", (uid, card_id, n)
     ).fetchone()
     extra = C.CARD_REPEAT.format(month_dat=C.MONTHS_DAT[earlier["night"] - 1]) if earlier else ""
-    await send_card(uid, card_id, card_caption(card_id, C.CARDS[card_id]["message"], extra))
+    await send_card(uid, card_id, card_caption(card_id, C.CARD_PROMPT, extra))
 
 
 @dp.callback_query(F.data.startswith("parable:"))
@@ -1183,6 +1215,7 @@ async def cmd_help(message: Message):
         "<code>e3</code> (вечір 3), <code>closing</code>, <code>L3</code> (лист 3-ї ночі), "
         "<code>W3</code> (конверт бажання 3-ї ночі)\n"
         "/reset_me — стерти свої карти, нотатки, бажання й розсилки\n"
+        "/check_cards — перевірити, що всі картини колоди доступні\n"
         "/myid — твій Telegram ID"
     )
 
@@ -1312,6 +1345,22 @@ async def cmd_send(message: Message):
         if key == "closing":
             mark_sent(message.from_user.id, "closing")
         await run_event(message.from_user.id, key)
+
+
+@dp.message(Command("check_cards"))
+async def cmd_check_cards(message: Message):
+    if not is_admin(message):
+        return
+    await message.answer(f"Перевіряю {len(C.CARDS)} карт у музейній колекції…")
+    bad = []
+    for i in range(len(C.CARDS)):
+        if not await card_image_url(i, refresh=True):
+            bad.append(f"{i + 1}. {esc(card_signature(i))} (met_id {C.CARDS[i]['met_id']})")
+        await asyncio.sleep(0.2)
+    if bad:
+        await message.answer("Без зображення або не у вільному доступі:\n" + "\n".join(bad))
+    else:
+        await message.answer(f"✅ Усі {len(C.CARDS)} карт на місці.")
 
 
 @dp.message(Command("reset_me"))
