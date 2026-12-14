@@ -465,7 +465,7 @@ async def send_morning(user_id: int, n: int):
 def evening_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
     return (
-        f"🕯 <b>Як минув твій день?</b>\n"
+        f"🌙 <b>Як минув твій день?</b>\n"
         f"<i>Ніч з {night_label(n)} — вона тче нитку {C.MONTHS_GEN[n - 1]}.</i>\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
         f"{esc(C.EVENING_NOTES)}"
@@ -590,7 +590,7 @@ async def send_closing(user_id: int):
 
 
 async def send_prologue(user_id: int):
-    await send_long(user_id, f"🕯 {esc(C.PROLOGUE)}")
+    await send_long(user_id, f"🌙 {esc(C.PROLOGUE)}")
     await start_collecting(user_id)
 
 
@@ -630,7 +630,7 @@ async def catch_up(user_id: int):
         mark_sent(user_id, k)
     opened = [n for n in range(1, 13) if morning_open(u, n)]
     if "prologue" in due and now < EVENT_TIME["closing"]:
-        await send_long(user_id, f"🕯 {esc(C.PROLOGUE)}")
+        await send_long(user_id, f"🌙 {esc(C.PROLOGUE)}")
     if not opened and "prologue" not in due:
         await bot.send_message(
             user_id,
@@ -796,7 +796,7 @@ async def cmd_start(message: Message):
     uid = message.from_user.id
     ensure_user(uid)
     if is_paid(uid):
-        await message.answer("Ти в грі 🕯", reply_markup=member_kb())
+        await message.answer("Ти в грі 🌙", reply_markup=member_kb())
     else:
         await send_long(uid, esc(C.ABOUT), reply_markup=guest_kb())
 
@@ -1155,7 +1155,7 @@ async def cb_seal(cb: CallbackQuery):
     letter_due = has_sent(uid, "closing") if n == 1 else has_sent(uid, f"L{n}")
     if letter_due and not has_sent(uid, letter_key):
         mark_sent(uid, letter_key)
-        await bot.send_message(uid, f"1 {C.MONTHS_GEN[n - 1]} уже настало, тож ось твій лист одразу 🕯")
+        await bot.send_message(uid, f"1 {C.MONTHS_GEN[n - 1]} уже настало, тож ось твій лист одразу 🌙")
         await send_letter(uid, n)
 
 
@@ -1334,7 +1334,7 @@ async def cb_buy(cb: CallbackQuery):
     ensure_user(uid)
     if is_paid(uid):
         await cb.answer("Ти вже в грі ✨")
-        await bot.send_message(uid, "Ти вже в грі 🕯", reply_markup=member_kb())
+        await bot.send_message(uid, "Ти вже в грі 🌙", reply_markup=member_kb())
         return
     if kyiv_today() > SALES_UNTIL:
         await cb.answer()
