@@ -38,13 +38,14 @@ import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
     FSInputFile,
     InlineKeyboardButton as Btn,
+    InputMediaPhoto,
     InlineKeyboardMarkup,
     LinkPreviewOptions,
     Message,
@@ -429,6 +430,48 @@ async def send_card(chat_id: int, card_id: int, caption: str):
     card_file_ids[card_id] = msg.photo[-1].file_id
 
 
+async def card_input(card_id: int, download: bool = False):
+    """Картина для альбому: збережений file_id, посилання або сам файл (якщо Telegram не впорався з посиланням)."""
+    if card_id in card_file_ids:
+        return card_file_ids[card_id]
+    url = await card_image_url(card_id) if http else None
+    if not url or not download:
+        return url
+    async with http.get(url, headers=HTTP_HEADERS) as resp:
+        resp.raise_for_status()
+        return BufferedInputFile(await resp.read(), filename="card.jpg")
+
+
+async def send_album(chat_id: int, items: list[tuple[int, str]]):
+    """Надсилає картини одним альбомом. items — пари (номер картини, підпис), не більше 10."""
+    for attempt in range(3):
+        media, ids = [], []
+        for card_id, caption in items:
+            source = await card_input(card_id, download=attempt > 0)
+            if source:
+                media.append(InputMediaPhoto(media=source, caption=esc(caption)))
+                ids.append(card_id)
+        if not media:
+            break
+        try:
+            if len(media) == 1:  # альбом у Telegram — щонайменше дві картинки
+                sent = [await bot.send_photo(chat_id, media[0].media, caption=media[0].caption)]
+            else:
+                sent = await bot.send_media_group(chat_id, media)
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after + 1)
+            continue
+        except TelegramBadRequest:
+            log.warning("Альбом не надіслано, спроба %s", attempt + 1)
+            continue
+        for card_id, msg in zip(ids, sent):
+            if msg.photo:
+                card_file_ids[card_id] = msg.photo[-1].file_id
+        return
+    # Зображення недоступні — краще назви, ніж нічого
+    await bot.send_message(chat_id, esc("\n".join(caption for _, caption in items)))
+
+
 def card_signature(card_id: int) -> str:
     card = C.CARDS[card_id]
     return f"«{card['title']}», {card['artist']}, {card['year']}"
@@ -771,12 +814,20 @@ async def autoseal(user_id: int) -> bool:
 
 
 async def send_closing(user_id: int):
-    lines = []
-    for n in range(1, 13):
-        draw = get_draw(user_id, n)
-        card = card_signature(draw["card"]) if draw else "картину не обрано"
-        lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
-    await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines))
+    draws = [(n, get_draw(user_id, n)) for n in range(1, 13)]
+    pictures = [(d["card"], f"{C.MONTHS_NOM[n - 1].capitalize()} · {card_signature(d['card'])}") for n, d in draws if d]
+    if pictures:
+        await send_long(user_id, esc(C.CLOSING))
+        for i in range(0, len(pictures), 6):
+            try:
+                await send_album(user_id, pictures[i:i + 6])
+            except TelegramForbiddenError:
+                raise
+            except Exception:
+                log.exception("Картини року для %s", user_id)
+            await asyncio.sleep(1)
+    else:
+        await send_long(user_id, esc(C.CLOSING_NO_PICTURES))
     all_done = not progress(user_id)[2]
     if all_done:
         await bot.send_message(user_id, esc(C.PROGRESS_DONE))
