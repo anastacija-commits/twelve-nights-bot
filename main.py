@@ -748,7 +748,7 @@ async def send_nudge(user_id: int):
         await send_progress(user_id, C.PROGRESS_NUDGE)
 
 
-async def autoseal(user_id: int):
+async def autoseal(user_id: int) -> bool:
     """Після 31 січня запечатуємо відкриті конверти, де є картина або нотатки, щоб листи не загубилися."""
     months = []
     for n in range(1, 13):
@@ -764,11 +764,12 @@ async def autoseal(user_id: int):
     db.commit()
     set_user(user_id, writing_night=None)
     if not months:
-        return
+        return False
     await bot.send_message(user_id, esc(C.AUTOSEALED.format(months=", ".join(C.MONTHS_NOM[n - 1] for n in months))))
     if 1 in months and not has_sent(user_id, "L1"):
         mark_sent(user_id, "L1")
         await send_letter(user_id, 1)
+    return True
 
 
 async def send_closing(user_id: int):
@@ -1625,6 +1626,11 @@ async def cmd_send(message: Message):
         return
     if key[0] == "L":
         await send_letter(message.from_user.id, int(key[1:]))
+    elif key == "autoseal":
+        if not await autoseal(message.from_user.id):
+            await message.answer("Немає що запечатувати: у відкритих ночах ще немає ні картини, ні нотаток.")
+    elif key == "nudge" and not progress(message.from_user.id)[2]:
+        await message.answer("Нагадування не потрібне: усі конверти запечатано, усі бажання відпущено.")
     else:
         if key == "closing":
             mark_sent(message.from_user.id, "closing")
