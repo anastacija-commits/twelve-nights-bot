@@ -511,10 +511,10 @@ async def send_morning(user_id: int, n: int):
 def evening_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
     return (
-        f"🌙 <b>Як минув твій день?</b>\n"
+        f"🌙 <b>Вечір {n}-ї ночі</b>\n"
         f"<i>Ніч з {night_label(n)} — вона належить {C.MONTHS_DAT[n - 1]}.</i>\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
-        f"{esc(C.EVENING_NOTES)}"
+        + C.EVENING_NOTES.format(month_gen=C.MONTHS_GEN[n - 1], year=LETTER_YEAR)
     )
 
 
@@ -1102,6 +1102,43 @@ async def cb_release(cb: CallbackQuery):
         await cb.message.edit_reply_markup(reply_markup=None)
     except Exception:
         pass
+    label = C.WISH_RELEASE[n - 1][1][ELEMENT_KEYS.index(key)]
+    await bot.send_message(
+        uid, esc(C.WISH_CHOSEN.format(label=label)),
+        reply_markup=kb([Btn(text=C.RITUAL_BUTTON[key], callback_data=f"burn:{n}")]),
+    )
+
+
+RITUAL_DELAY = 0.7
+
+
+@dp.callback_query(F.data.startswith("burn:"))
+async def cb_burn(cb: CallbackQuery):
+    uid = cb.from_user.id
+    n = int(cb.data.split(":")[1])
+    wish = wish_for_night(uid, n)
+    if not wish or not wish["element"]:
+        await cb.answer()
+        return
+    if has_sent(uid, f"burn{n}"):
+        await cb.answer("Це бажання вже летить ✨")
+        return
+    mark_sent(uid, f"burn{n}")
+    await cb.answer()
+    key = wish["element"]
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    frames = C.RITUAL_FRAMES[key]
+    msg = await bot.send_message(uid, frames[0])
+    for frame in frames[1:]:
+        await asyncio.sleep(RITUAL_DELAY)
+        try:
+            await bot.edit_message_text(frame, chat_id=uid, message_id=msg.message_id)
+        except Exception:
+            pass
+    await asyncio.sleep(RITUAL_DELAY)
     text = f"{esc(C.WISH_RELEASED[key])}\n\n{esc(C.WISH_RELEASED_AFTER)}"
     if SHOW_ELEMENTS:
         el = element_of(n)
@@ -1163,8 +1200,11 @@ async def cb_night(cb: CallbackQuery):
         rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     if wish_for_night(uid, n):
         footer += "\n✨ Бажання цієї ночі відпущено."
-        if not wish_for_night(uid, n)["element"]:
+        w = wish_for_night(uid, n)
+        if not w["element"]:
             rows.insert(0, [Btn(text="✨ Кому віддати бажання", callback_data=f"relq:{n}")])
+        elif not has_sent(uid, f"burn{n}"):
+            rows.insert(0, [Btn(text=C.RITUAL_BUTTON[w["element"]], callback_data=f"burn:{n}")])
     rows.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
     await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*rows))
 
@@ -1285,16 +1325,18 @@ async def send_seal_check(uid: int, n: int):
     lines = [
         f"✉️ <b>Перш ніж запечатати лист на {C.MONTHS_NOM[n - 1]}</b>, перевір, чи нічого не забула:",
         "",
-        f"{ok} Карта дня",
+        f"{ok} Картина дня",
         f"{ok if words else no} Нотатки дня" + (f" ({words})" if words else " — ще порожньо"),
         f"{ok if media else no} Фото" + (f" ({media})" if media else " — немає"),
-        f"{ok if wish else no} Бажання з банки" + (" — у конверті" if wish else " — ще не витягнуто"),
+        f"{ok if wish else no} Бажання з банки" + (" — відпущено" if wish else " — ще не відпущене"),
+        "",
+        f"💌 Чи написала ти кілька слів собі в {C.MONTHS_NOM[n - 1]}?",
         "",
         "Після запечатування дописати вже не вийде.",
     ]
     rows = []
     if not wish:
-        rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+        rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
     rows.append([Btn(text="✍️ Додати нотатки чи фото", callback_data=f"write:{n}")])
     rows.append([Btn(text="✉️ Усе є, запечатати", callback_data=f"seal!:{n}")])
     await bot.send_message(uid, "\n".join(lines), reply_markup=kb(*rows))
