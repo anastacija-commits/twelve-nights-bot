@@ -19,7 +19,7 @@
   29.01 12:00          нагадування тим, у кого лишилися незавершені ночі
   1.02 09:00           автоматичне запечатування відкритих конвертів
   1 число 10:00        лист місяця, з лютого (нотатки, фото, карта)
-  31.12.2027 12:00     усі бажання списком — тим, хто про це попросив
+  21.12.2027 19:00     усі бажання списком — тим, хто про це попросив
   останній день 19:00  конверт місяця: бажання, витягнуте наосліп
 """
 
@@ -134,7 +134,7 @@ EVENTS: list[tuple[str, datetime]] = sorted(
     + [(f"m{n}", at(night_date(n), MORNING_HOUR)) for n in range(1, 13)]
     + [(f"e{n}", at(night_date(n), EVENING_HOUR)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
-    + [("wishlist", at(date(LETTER_YEAR, 12, 31), 12))]
+    + [("wishlist", at(date(LETTER_YEAR, 12, 21), EVENING_HOUR))]   # ніч зимового сонцестояння
     + [("nudge", at(date(2027, 1, 29), 12))]
     + [("autoseal", at(date(2027, 2, 1), LETTER_HOUR - 1))]   # після NOTES_DEADLINE і до листа лютого
     + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)]
@@ -235,7 +235,7 @@ db.executescript(
 _user_cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
 if "collecting_wishes" not in _user_cols:
     db.execute("ALTER TABLE users ADD COLUMN collecting_wishes INTEGER NOT NULL DEFAULT 0")
-if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажання 31.12.2027, 0 — лишити таємницею, NULL — ще не обрала
+if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажання 21.12.2027, 0 — лишити таємницею, NULL — ще не обрала
     db.execute("ALTER TABLE users ADD COLUMN wish_recall INTEGER")
 if "element" not in {r[1] for r in db.execute("PRAGMA table_info(wishes)")}:
     db.execute("ALTER TABLE wishes ADD COLUMN element TEXT")
@@ -933,7 +933,7 @@ async def send_prologue(user_id: int):
 
 
 async def send_jar_full(user_id: int):
-    """Банку наповнено. Якщо учасниця ще не обирала, питаємо, чи нагадати про бажання наприкінці року."""
+    """Банку наповнено. Якщо учасниця ще не обирала, питаємо, чи нагадати про бажання на зимове сонцестояння."""
     if get_user(user_id)["wish_recall"] is not None:
         await bot.send_message(user_id, esc(C.WISHES_FULL), reply_markup=member_kb())
         return
@@ -976,7 +976,7 @@ async def cb_recall(cb: CallbackQuery):
         await cb.message.edit_reply_markup(reply_markup=None)
     except Exception:
         pass
-    if recall and has_sent(uid, "wishlist"):  # передумала вже після 31 грудня
+    if recall and has_sent(uid, "wishlist"):  # передумала вже після 21 грудня
         await send_wishlist(uid)
         return
     await bot.send_message(
@@ -1269,12 +1269,12 @@ async def cb_jar(cb: CallbackQuery):
         rows.append([Btn(text="🔄 Переписати всі бажання", callback_data="jar_reset")])
     if total:
         if u["wish_recall"]:
-            text += "\n\n💌 31 грудня 2027 року всі бажання повернуться до тебе."
+            text += "\n\n💌 21 грудня 2027 року, в ніч зимового сонцестояння, всі бажання повернуться до тебе."
             rows.append([Btn(text=C.RECALL_NO_BUTTON, callback_data="recall:0")])
         else:
             if u["wish_recall"] == 0:
                 text += "\n\n🌬 Бажання лишаться таємницею."
-            rows.append([Btn(text="💌 Нагадай про бажання в кінці 2027", callback_data="recall:1")])
+            rows.append([Btn(text="💌 Нагадай про бажання", callback_data="recall:1")])
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(uid, text, reply_markup=kb(*rows))
 
@@ -1681,7 +1681,7 @@ async def cmd_help(message: Message):
         "/test — увімкнути/вимкнути тестовий режим для себе (усі ночі відкриті, розклад не діє)\n"
         "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3), "
         "<code>e3</code> (вечір 3), <code>closing</code>, <code>nudge</code> (нагадування 29 січня), "
-        "<code>autoseal</code> (запечатати відкриті конверти), <code>wishlist</code> (усі бажання 31 грудня), <code>L3</code> (лист 3-ї ночі), "
+        "<code>autoseal</code> (запечатати відкриті конверти), <code>wishlist</code> (усі бажання 21 грудня), <code>L3</code> (лист 3-ї ночі), "
         "<code>W3</code> (конверт бажання 3-ї ночі)\n"
         "/reset_me — стерти свої картини, нотатки, бажання й розсилки\n"
         "/check_cards — перевірити, що всі картини колоди доступні\n"
