@@ -16,7 +16,7 @@
   25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
   25.12–5.01 19:00     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
   6.01 10:00           завершення: карти року, 13-те бажання, лист січня
-  1 число 10:00        лист місяця (нотатки, фото, карта)
+  1 число 10:00        лист місяця, з лютого (нотатки, фото, карта)
   останній день 19:00  конверт місяця: бажання, витягнуте наосліп
 """
 
@@ -101,6 +101,11 @@ def at(d: date, hour: int) -> datetime:
 
 def month_last_day(m: int) -> date:
     return date(LETTER_YEAR, m, calendar.monthrange(LETTER_YEAR, m)[1])
+
+
+def letter_day(n: int) -> str:
+    """Коли приходить лист: січневий — 6 січня, разом із завершенням гри, решта — 1 числа свого місяця."""
+    return f"{6 if n == 1 else 1} {C.MONTHS_GEN[n - 1]}"
 
 
 def night_label(n: int) -> str:
@@ -588,8 +593,10 @@ async def send_letter(user_id: int, n: int):
     if not draw or not draw["sealed_at"]:
         return
     night = C.NIGHTS[n - 1]
+    # Січневий лист може прийти й пізніше 6 січня, якщо ніч запечатали із запізненням.
+    today = f"{kyiv_today().day} {C.MONTHS_GEN[kyiv_today().month - 1]}" if n == 1 else letter_day(n)
     intro = C.LETTER_INTRO.format(
-        month_gen=C.MONTHS_GEN[n - 1], night_label=night_label(n), month_dat=C.MONTHS_DAT[n - 1]
+        today=today, night_label=night_label(n), month_dat=C.MONTHS_DAT[n - 1]
     )
     await bot.send_message(user_id, f"✉️ <b>Лист із {n}-ї ночі</b>\n\n{esc(intro)}")
     notes = get_notes(user_id, n)
@@ -684,7 +691,7 @@ def build_portrait(user_id: int) -> str | None:
         parts.append("Найбільше в твоїх записах було " + " і ".join(top_emo) + ".")
     if words_by_night and len(words_by_night) >= 2:
         n = max(words_by_night, key=words_by_night.get)
-        parts.append(f"Найбільше слів ти написала в ніч, що належить {C.MONTHS_DAT[n - 1]}. Схоже, тоді щось важливе просилося назовні. Перечитай цей лист 1 {C.MONTHS_GEN[n - 1]} особливо уважно.")
+        parts.append(f"Найбільше слів ти написала в ніч, що належить {C.MONTHS_DAT[n - 1]}. Схоже, тоді щось важливе просилося назовні. Перечитай цей лист {letter_day(n)} особливо уважно.")
     photos = sum(1 for x in notes if x["kind"] in ("photo", "video", "video_note"))
     voices = sum(1 for x in notes if x["kind"] in ("voice", "audio"))
     if photos >= 2:
@@ -1194,7 +1201,7 @@ async def cb_night(cb: CallbackQuery):
     if tale_pick(uid, n) is not None:
         rows.append([Btn(text="📜 Історія зі скрині", callback_data=f"parable:{n}")])
     if draw and draw["sealed_at"]:
-        footer = f"✉️ Конверт запечатано — лист прийде 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}."
+        footer = f"✉️ Конверт запечатано — лист прийде {letter_day(n)} {LETTER_YEAR}."
         if not wish_for_night(uid, n):
             rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
     else:
@@ -1363,7 +1370,7 @@ async def cb_seal(cb: CallbackQuery):
         await cb.answer("Спершу отримай картину дня 🖼 — вона ляже в лист разом із нотатками", show_alert=True)
         return
     if draw["sealed_at"]:
-        await cb.answer(f"Лист уже запечатано — він прийде 1 {C.MONTHS_GEN[n - 1]} ✉️", show_alert=True)
+        await cb.answer(f"Лист уже запечатано — він прийде {letter_day(n)} ✉️", show_alert=True)
         return
     if not catch_up_allowed(u):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
@@ -1383,14 +1390,14 @@ async def cb_seal(cb: CallbackQuery):
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(
         uid,
-        f"✉️ Лист запечатано. Він прийде до тебе 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR} — разом із картиною цієї ночі.",
+        f"✉️ Лист запечатано. Він прийде до тебе {letter_day(n)} {LETTER_YEAR} — разом із картиною цієї ночі.",
         reply_markup=kb(*rows),
     )
     letter_key = "L1" if n == 1 else f"L{n}x"
     letter_due = has_sent(uid, "closing") if n == 1 else has_sent(uid, f"L{n}")
     if letter_due and not has_sent(uid, letter_key):
         mark_sent(uid, letter_key)
-        await bot.send_message(uid, f"1 {C.MONTHS_GEN[n - 1]} уже настало, тож ось твій лист одразу 🌙")
+        await bot.send_message(uid, f"{letter_day(n)} уже настало, тож ось твій лист одразу 🌙")
         await send_letter(uid, n)
 
 
