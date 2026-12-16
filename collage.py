@@ -89,7 +89,7 @@ def _grid(count: int) -> tuple[int, int]:
     return cols, math.ceil(count / cols)
 
 
-def build(pictures: list[tuple[str, bytes]], title: str, subtitle: str, footer: str) -> bytes:
+def build(pictures: list[tuple[str, bytes]], title: str, footer: str) -> bytes:
     """pictures — пари (назва місяця, зображення), від 1 до 12. Повертає JPEG."""
     im = _asset("collage_bg.jpg", "RGB").copy()
     cols, rows = _grid(len(pictures))
@@ -120,8 +120,7 @@ def build(pictures: list[tuple[str, bytes]], title: str, subtitle: str, footer: 
     small = _font(33)
     for x, y, label in spots:
         draw.text((x + 1, y + 34), label, font=small, fill=INK, anchor="ls")
-    draw.text((MARGIN, FOOTER_Y), subtitle, font=small, fill=INK, anchor="ls")
-    draw.text((W - MARGIN, FOOTER_Y), footer, font=small, fill=INK, anchor="rs")
+    draw.text((MARGIN, FOOTER_Y), footer, font=small, fill=INK, anchor="ls")
 
     out = BytesIO()
     im.save(out, "JPEG", quality=94, subsampling=0)

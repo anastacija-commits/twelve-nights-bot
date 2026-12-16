@@ -874,7 +874,7 @@ async def cb_collage(cb: CallbackQuery):
             if not pictures:
                 raise RuntimeError("жодної картини не завантажено")
             data = await asyncio.to_thread(
-                collage.build, pictures, C.COLLAGE_TITLE, C.COLLAGE_SUBTITLE, C.COLLAGE_FOOTER
+                collage.build, pictures, C.COLLAGE_TITLE, C.COLLAGE_FOOTER
             )
         except Exception:
             log.exception("Колаж для %s", uid)
