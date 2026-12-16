@@ -514,7 +514,7 @@ def evening_text(n: int) -> str:
         f"🌙 <b>Вечір {n}-ї ночі</b>\n"
         f"<i>Ніч з {night_label(n)} — вона належить {C.MONTHS_DAT[n - 1]}.</i>\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
-        + C.EVENING_NOTES.format(month_gen=C.MONTHS_GEN[n - 1], year=LETTER_YEAR)
+        + C.EVENING_NOTES.format(month_gen=C.MONTHS_GEN[n - 1], month_nom=C.MONTHS_NOM[n - 1], year=LETTER_YEAR)
     )
 
 
