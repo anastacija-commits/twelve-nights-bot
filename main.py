@@ -111,6 +111,10 @@ def night_label(n: int) -> str:
     return f"{a.day} {C.MONTHS_GEN[a.month - 1]} на {b.day} {C.MONTHS_GEN[b.month - 1]}"
 
 
+# Розкриття бажання в останній день місяця. Вимкнено: бажання відпущені, як у німецькій традиції.
+SHOW_WISH_REVEAL = False
+
+
 def reveal_label(m: int) -> str:
     return f"{month_last_day(m).day} {C.MONTHS_GEN[m - 1]} {LETTER_YEAR}"
 
@@ -121,7 +125,7 @@ EVENTS: list[tuple[str, datetime]] = sorted(
     + [(f"e{n}", at(night_date(n), EVENING_HOUR)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
     + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)]
-    + [(f"W{m}", at(month_last_day(m), WISH_HOUR)) for m in range(1, 13)],
+    + ([(f"W{m}", at(month_last_day(m), WISH_HOUR)) for m in range(1, 13)] if SHOW_WISH_REVEAL else []),
     key=lambda e: e[1],
 )
 EVENT_TIME = dict(EVENTS)
@@ -584,12 +588,6 @@ async def send_letter(user_id: int, n: int):
         await send_stored(user_id, note)
         await asyncio.sleep(0.05)
     await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Карта цього місяця"))
-    outro = C.LETTER_OUTRO
-    if night.get("letter_question"):
-        outro = f"{outro}\n\n{night['letter_question']}"
-    await bot.send_message(
-        user_id, esc(outro), reply_markup=kb([Btn(text="📜 Перечитати історію ночі", callback_data=f"parable:{n}")])
-    )
 
 
 async def send_wish_reveal(user_id: int, n: int):
@@ -1066,7 +1064,7 @@ async def cb_wish(cb: CallbackQuery):
         text += f"\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>"
     await send_long(uid, text, reply_markup=evening_kb(uid, n))
     # Якщо день розкриття вже минув (наздоганяння), відкриваємо конверт одразу
-    if has_sent(uid, f"W{n}") and not has_sent(uid, f"W{n}x"):
+    if SHOW_WISH_REVEAL and has_sent(uid, f"W{n}") and not has_sent(uid, f"W{n}x"):
         mark_sent(uid, f"W{n}x")
         await send_wish_reveal(uid, n)
     await maybe_reveal_13th(uid)
@@ -1122,7 +1120,7 @@ async def cb_night(cb: CallbackQuery):
             rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
         rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     if wish_for_night(uid, n):
-        footer += f"\n✨ Бажання в конверті — відкриється {reveal_label(n)}."
+        footer += "\n✨ Бажання цієї ночі відпущено."
     rows.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
     await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*rows))
 
