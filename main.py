@@ -519,11 +519,9 @@ async def send_morning(user_id: int, n: int):
 
 
 def evening_text(n: int) -> str:
-    night = C.NIGHTS[n - 1]
     return (
         f"🌙 <b>Вечір {n}-ї ночі</b>\n"
         f"<i>Ніч з {night_label(n)} — вона належить {C.MONTHS_DAT[n - 1]}.</i>\n\n"
-        f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
         + C.EVENING_NOTES.format(
             look_title=esc(C.EVENING_LOOK[n - 1][0]),
             look_text=esc(C.EVENING_LOOK[n - 1][1]),
@@ -1023,7 +1021,7 @@ async def cmd_myid(message: Message):
 async def cb_how(cb: CallbackQuery):
     await cb.answer()
     markup = member_kb() if is_paid(cb.from_user.id) else guest_kb()
-    await send_long(cb.from_user.id, esc(C.HOW_IT_WORKS), reply_markup=markup)
+    await send_long(cb.from_user.id, C.HOW_IT_WORKS, reply_markup=markup)
 
 
 @dp.callback_query(F.data == "tzmenu")
