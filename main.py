@@ -425,8 +425,10 @@ def card_signature(card_id: int) -> str:
     return f"«{card['title']}», {card['artist']}, {card['year']}"
 
 
-def card_caption(card_id: int, body: str, extra: str = "", header: str = "Твоя картина дня") -> str:
-    caption = f"🖼 <b>{esc(header)}</b>\n{esc(card_signature(card_id))}\n\n{esc(body)}"
+def card_caption(card_id: int, body: str = "", extra: str = "", header: str = "Твоя картина дня") -> str:
+    caption = f"🖼 <b>{esc(header)}</b>\n{esc(card_signature(card_id))}"
+    if body:
+        caption += f"\n\n{esc(body)}"
     if extra:
         caption += f"\n\n<i>{esc(extra)}</i>"
     return caption if len(caption) <= 1024 else caption[:1020] + "…"
@@ -1234,7 +1236,7 @@ async def cb_draw(cb: CallbackQuery):
     existing = get_draw(uid, n)
     if existing:
         await cb.answer()
-        await send_card(uid, existing["card"], card_caption(existing["card"], C.CARD_PROMPT))
+        await send_card(uid, existing["card"], card_caption(existing["card"]))
         return
     card_id = random.SystemRandom().randrange(len(C.CARDS))
     try:
@@ -1250,7 +1252,7 @@ async def cb_draw(cb: CallbackQuery):
     extra = C.CARD_REPEAT.format(month_dat=C.MONTHS_DAT[earlier["night"] - 1]) if earlier else ""
     await bot.send_message(uid, esc(C.CARD_INTRO))
     await asyncio.sleep(2)
-    await send_card(uid, card_id, card_caption(card_id, C.CARD_PROMPT, extra))
+    await send_card(uid, card_id, card_caption(card_id, extra=extra))
 
 
 @dp.callback_query(F.data.startswith("parable:"))
