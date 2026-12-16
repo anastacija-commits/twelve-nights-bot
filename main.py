@@ -478,8 +478,8 @@ def tz_kb() -> InlineKeyboardMarkup:
     )
 
 
-def evening_kb(uid: int, n: int) -> InlineKeyboardMarkup:
-    rows = [[Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")]]
+def evening_kb(uid: int, n: int, with_notes: bool = True) -> InlineKeyboardMarkup:
+    rows = [[Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")]] if with_notes else []
     if not get_draw(uid, n):
         rows.append([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     if not wish_for_night(uid, n):
@@ -587,7 +587,7 @@ async def send_evening(user_id: int, n: int, with_parable: bool = True):
         text = C.EVENING_MENU.format(n=n, month_gen=C.MONTHS_GEN[n - 1])
         await bot.send_message(user_id, esc(text), reply_markup=evening_kb(user_id, n))
         return
-    await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n))
+    await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n, with_notes=False))
 
 
 async def send_letter(user_id: int, n: int):
