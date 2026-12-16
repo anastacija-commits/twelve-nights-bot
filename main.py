@@ -537,12 +537,26 @@ def tz_kb() -> InlineKeyboardMarkup:
     )
 
 
+def picture_row(uid: int, n: int) -> list[Btn]:
+    return [Btn(text="✅ Картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")]
+
+
+def wish_row(uid: int, n: int) -> list[Btn]:
+    """Кнопка завжди на тому самому місці: банка, недовідпущене бажання або позначка, що все зроблено."""
+    wish = wish_for_night(uid, n)
+    if not wish:
+        return [Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")]
+    if not wish["element"]:
+        return [Btn(text="🫙 Кому віддати бажання", callback_data=f"relq:{n}")]
+    if not has_sent(uid, f"burn{n}"):
+        return [Btn(text=C.RITUAL_BUTTON[wish["element"]], callback_data=f"burn:{n}")]
+    return [Btn(text="✅ Бажання відпущено", callback_data=f"wish:{n}")]
+
+
 def evening_kb(uid: int, n: int, with_notes: bool = True) -> InlineKeyboardMarkup:
     rows = [[Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")]] if with_notes else []
-    if not get_draw(uid, n):
-        rows.append([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
-    if not wish_for_night(uid, n):
-        rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
+    rows.append(picture_row(uid, n))
+    rows.append(wish_row(uid, n))
     if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
         rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
     rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
@@ -779,7 +793,7 @@ def progress(user_id: int) -> tuple[int, int, list[list[Btn]]]:
     for n in range(1, 13):
         draw, wish = get_draw(user_id, n), wish_for_night(user_id, n)
         is_sealed = bool(draw and draw["sealed_at"])
-        is_released = bool(wish and wish["element"])
+        is_released = bool(wish and wish["element"] and has_sent(user_id, f"burn{n}"))
         sealed += is_sealed
         released += is_released
         if is_sealed and is_released:
@@ -853,7 +867,7 @@ async def cb_collage(cb: CallbackQuery):
             for n, d in draws:
                 for attempt in range(2):
                     try:
-                        pictures.append((C.MONTHS_NOM[n - 1].capitalize(), await card_thumb(d["card"])))
+                        pictures.append((C.MONTHS_NOM[n - 1], await card_thumb(d["card"])))
                         break
                     except Exception:  # одна недоступна картина не має зірвати весь колаж
                         log.exception("Колаж: картина %s, спроба %s", d["card"], attempt + 1)
@@ -1230,7 +1244,7 @@ async def cb_wish(cb: CallbackQuery):
         await cb.answer("Цей день ще не настав 🌙", show_alert=True)
         return
     if wish_for_night(uid, n):
-        await cb.answer(f"Бажання для {C.MONTHS_GEN[n - 1]} вже в конверті ✨", show_alert=True)
+        await cb.answer(f"Бажання для {C.MONTHS_GEN[n - 1]} вже відпущено ✨", show_alert=True)
         return
     if not catch_up_allowed(u):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
@@ -1381,28 +1395,19 @@ async def cb_night(cb: CallbackQuery):
         return
     draw = get_draw(uid, n)
     rows = []
-    rows.append([Btn(text="🖼 Моя картина дня" if draw else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
+    rows.append(picture_row(uid, n))
     if tale_pick(uid, n) is not None:
         rows.append([Btn(text="📜 Історія зі скрині", callback_data=f"parable:{n}")])
     if draw and draw["sealed_at"]:
         footer = f"✉️ Конверт запечатано — лист прийде {letter_day(n)} {LETTER_YEAR}."
-        if not wish_for_night(uid, n):
-            rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
+        rows.append(wish_row(uid, n))
     else:
         footer = "День відкрито: усе можна робити в будь-якому порядку."
         rows.append([Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")])
-        if not wish_for_night(uid, n):
-            rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
+        rows.append(wish_row(uid, n))
         if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
             rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
         rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
-    if wish_for_night(uid, n):
-        footer += "\n✨ Бажання цієї ночі відпущено."
-        w = wish_for_night(uid, n)
-        if not w["element"]:
-            rows.insert(0, [Btn(text="✨ Кому віддати бажання", callback_data=f"relq:{n}")])
-        elif not has_sent(uid, f"burn{n}"):
-            rows.insert(0, [Btn(text=C.RITUAL_BUTTON[w["element"]], callback_data=f"burn:{n}")])
     rows.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
     await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*rows))
 
