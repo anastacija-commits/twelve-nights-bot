@@ -220,7 +220,11 @@ db.executescript(
 _user_cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
 if "collecting_wishes" not in _user_cols:
     db.execute("ALTER TABLE users ADD COLUMN collecting_wishes INTEGER NOT NULL DEFAULT 0")
+if "element" not in {r[1] for r in db.execute("PRAGMA table_info(wishes)")}:
+    db.execute("ALTER TABLE wishes ADD COLUMN element TEXT")
 db.commit()
+
+ELEMENT_KEYS = ["fire", "water", "earth", "air"]
 
 
 def get_user(user_id: int) -> sqlite3.Row | None:
@@ -1056,18 +1060,56 @@ async def cb_wish(cb: CallbackQuery):
         await cb.answer()
         return
     await cb.answer()
-    el = element_of(n)
-    drawn_text = C.WISH_DRAWN.format(month_gen=C.MONTHS_GEN[n - 1], reveal_date=reveal_label(n))
-    practice = el["practice"].format(month_gen=C.MONTHS_GEN[n - 1])
-    text = esc(drawn_text)
-    if SHOW_ELEMENTS:
-        text += f"\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>"
-    await send_long(uid, text, reply_markup=evening_kb(uid, n))
+    await send_release_question(uid, n)
     # Якщо день розкриття вже минув (наздоганяння), відкриваємо конверт одразу
     if SHOW_WISH_REVEAL and has_sent(uid, f"W{n}") and not has_sent(uid, f"W{n}x"):
         mark_sent(uid, f"W{n}x")
         await send_wish_reveal(uid, n)
     await maybe_reveal_13th(uid)
+
+
+async def send_release_question(uid: int, n: int):
+    question, options = C.WISH_RELEASE[n - 1]
+    rows = [[Btn(text=label, callback_data=f"rel:{n}:{key}")] for key, label in zip(ELEMENT_KEYS, options)]
+    await bot.send_message(uid, esc(C.WISH_RELEASE_INTRO.format(question=question)), reply_markup=kb(*rows))
+
+
+@dp.callback_query(F.data.startswith("relq:"))
+async def cb_release_q(cb: CallbackQuery):
+    n = int(cb.data.split(":")[1])
+    await cb.answer()
+    w = wish_for_night(cb.from_user.id, n)
+    if w and not w["element"]:
+        await send_release_question(cb.from_user.id, n)
+
+
+@dp.callback_query(F.data.startswith("rel:"))
+async def cb_release(cb: CallbackQuery):
+    uid = cb.from_user.id
+    _, n, key = cb.data.split(":")
+    n = int(n)
+    wish = wish_for_night(uid, n)
+    if not wish or key not in ELEMENT_KEYS:
+        await cb.answer()
+        return
+    if wish["element"]:
+        await cb.answer("Це бажання вже відпущено ✨")
+        return
+    db.execute("UPDATE wishes SET element=? WHERE id=?", (key, wish["id"]))
+    db.commit()
+    await cb.answer()
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    text = f"{esc(C.WISH_RELEASED[key])}\n\n{esc(C.WISH_RELEASED_AFTER)}"
+    if SHOW_ELEMENTS:
+        el = element_of(n)
+        practice = el["practice"].format(month_gen=C.MONTHS_GEN[n - 1])
+        text += f"\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>"
+    draw = get_draw(uid, n)
+    markup = None if draw and draw["sealed_at"] else evening_kb(uid, n)
+    await send_long(uid, text, reply_markup=markup)
 
 
 # ---------------------------------------------------------------- ночі
@@ -1121,6 +1163,8 @@ async def cb_night(cb: CallbackQuery):
         rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     if wish_for_night(uid, n):
         footer += "\n✨ Бажання цієї ночі відпущено."
+        if not wish_for_night(uid, n)["element"]:
+            rows.insert(0, [Btn(text="✨ Кому віддати бажання", callback_data=f"relq:{n}")])
     rows.append([Btn(text="⬅️ Усі ночі", callback_data="nights")])
     await send_long(uid, f"{morning_text(n)}\n\n<i>{footer}</i>", reply_markup=kb(*rows))
 
