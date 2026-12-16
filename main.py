@@ -466,7 +466,7 @@ def evening_kb(uid: int, n: int) -> InlineKeyboardMarkup:
         rows.append([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     if not wish_for_night(uid, n):
         rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
-    if tale_pick(uid, n) is None and chest_left(uid):
+    if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
         rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
     rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     return kb(*rows)
@@ -508,6 +508,12 @@ def evening_text(n: int) -> str:
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}\n\n"
         f"{esc(C.EVENING_NOTES)}"
     )
+
+
+# Прикраси гри. Зараз приховані: щоб повернути, поставити True.
+SHOW_CHEST = False      # Скриня мудрості
+SHOW_ELEMENTS = False   # практика стихії після бажання
+SHOW_PORTRAIT = False   # персональний портрет у фіналі
 
 
 def chest_ready() -> list[int]:
@@ -696,7 +702,7 @@ async def send_closing(user_id: int):
         card = card_signature(draw["card"]) if draw else "карту не витягнуто"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
     await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines))
-    portrait = build_portrait(user_id)
+    portrait = build_portrait(user_id) if SHOW_PORTRAIT else None
     if portrait:
         await asyncio.sleep(1.5)
         await send_long(user_id, f"🌿 <b>{esc(C.PORTRAIT_TITLE)}</b>\n\n{esc(portrait)}")
@@ -1055,11 +1061,10 @@ async def cb_wish(cb: CallbackQuery):
     el = element_of(n)
     drawn_text = C.WISH_DRAWN.format(month_gen=C.MONTHS_GEN[n - 1], reveal_date=reveal_label(n))
     practice = el["practice"].format(month_gen=C.MONTHS_GEN[n - 1])
-    await send_long(
-        uid,
-        f"{esc(drawn_text)}\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>",
-        reply_markup=evening_kb(uid, n),
-    )
+    text = esc(drawn_text)
+    if SHOW_ELEMENTS:
+        text += f"\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>"
+    await send_long(uid, text, reply_markup=evening_kb(uid, n))
     # Якщо день розкриття вже минув (наздоганяння), відкриваємо конверт одразу
     if has_sent(uid, f"W{n}") and not has_sent(uid, f"W{n}x"):
         mark_sent(uid, f"W{n}x")
@@ -1113,7 +1118,7 @@ async def cb_night(cb: CallbackQuery):
         rows.append([Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")])
         if not wish_for_night(uid, n):
             rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
-        if tale_pick(uid, n) is None and chest_left(uid):
+        if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
             rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
         rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
     if wish_for_night(uid, n):
