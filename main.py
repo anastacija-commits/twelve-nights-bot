@@ -19,6 +19,7 @@
   29.01 12:00          нагадування тим, у кого лишилися незавершені ночі
   1.02 09:00           автоматичне запечатування відкритих конвертів
   1 число 10:00        лист місяця, з лютого (нотатки, фото, карта)
+  31.12.2027 12:00     усі бажання списком — тим, хто про це попросив
   останній день 19:00  конверт місяця: бажання, витягнуте наосліп
 """
 
@@ -133,6 +134,7 @@ EVENTS: list[tuple[str, datetime]] = sorted(
     + [(f"m{n}", at(night_date(n), MORNING_HOUR)) for n in range(1, 13)]
     + [(f"e{n}", at(night_date(n), EVENING_HOUR)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
+    + [("wishlist", at(date(LETTER_YEAR, 12, 31), 12))]
     + [("nudge", at(date(2027, 1, 29), 12))]
     + [("autoseal", at(date(2027, 2, 1), LETTER_HOUR - 1))]   # після NOTES_DEADLINE і до листа лютого
     + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)]
@@ -233,6 +235,8 @@ db.executescript(
 _user_cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
 if "collecting_wishes" not in _user_cols:
     db.execute("ALTER TABLE users ADD COLUMN collecting_wishes INTEGER NOT NULL DEFAULT 0")
+if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажання 31.12.2027, 0 — лишити таємницею, NULL — ще не обрала
+    db.execute("ALTER TABLE users ADD COLUMN wish_recall INTEGER")
 if "element" not in {r[1] for r in db.execute("PRAGMA table_info(wishes)")}:
     db.execute("ALTER TABLE wishes ADD COLUMN element TEXT")
 db.commit()
@@ -928,10 +932,62 @@ async def send_prologue(user_id: int):
     await start_collecting(user_id)
 
 
+async def send_jar_full(user_id: int):
+    """Банку наповнено. Якщо учасниця ще не обирала, питаємо, чи нагадати про бажання наприкінці року."""
+    if get_user(user_id)["wish_recall"] is not None:
+        await bot.send_message(user_id, esc(C.WISHES_FULL), reply_markup=member_kb())
+        return
+    await bot.send_message(user_id, esc(C.WISHES_FULL))
+    await bot.send_message(user_id, esc(C.RECALL_ASK), reply_markup=kb(
+        [Btn(text=C.RECALL_YES_BUTTON, callback_data="recall:1")],
+        [Btn(text=C.RECALL_NO_BUTTON, callback_data="recall:0")],
+    ))
+
+
+async def send_wishlist(user_id: int):
+    """Усі бажання одним списком; фото й голосові — слідом, з тим самим номером."""
+    u = get_user(user_id)
+    wishes = db.execute("SELECT * FROM wishes WHERE user_id=? ORDER BY id", (user_id,)).fetchall()
+    if not u or not u["wish_recall"] or not wishes:
+        return
+    names = {"photo": "фото", "voice": "голосове", "video_note": "відео"}
+    lines = []
+    for i, w in enumerate(wishes, 1):
+        media = "" if w["kind"] == "text" else f"({names.get(w['kind'], 'файл')} нижче)"
+        lines.append(f"{i}. " + " ".join(x for x in (w["text"] or "", media) if x))
+    await send_long(user_id, esc(C.RECALL_LETTER + "\n\n" + "\n\n".join(lines)))
+    for i, w in enumerate(wishes, 1):
+        if w["kind"] != "text":
+            await bot.send_message(user_id, f"Бажання {i}:")
+            await send_stored(user_id, w)
+            await asyncio.sleep(0.05)
+
+
+@dp.callback_query(F.data.startswith("recall:"))
+async def cb_recall(cb: CallbackQuery):
+    uid = cb.from_user.id
+    if not is_paid(uid):
+        await cb.answer()
+        return
+    recall = int(cb.data.split(":")[1] == "1")
+    set_user(uid, wish_recall=recall)
+    await cb.answer()
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    if recall and has_sent(uid, "wishlist"):  # передумала вже після 31 грудня
+        await send_wishlist(uid)
+        return
+    await bot.send_message(
+        uid, esc(f"{C.RECALL_YES if recall else C.RECALL_NO}\n\n{C.RECALL_CHANGE}"), reply_markup=member_kb()
+    )
+
+
 async def start_collecting(user_id: int):
     have = wishes_total(user_id)
     if have >= WISHES_TOTAL:
-        await bot.send_message(user_id, esc(C.WISHES_FULL), reply_markup=member_kb())
+        await send_jar_full(user_id)
         return
     set_user(user_id, collecting_wishes=1)
     if have == 0:
@@ -947,6 +1003,8 @@ async def run_event(user_id: int, key: str):
         await send_closing(user_id)
     elif key == "nudge":
         await send_nudge(user_id)
+    elif key == "wishlist":
+        await send_wishlist(user_id)
     elif key == "autoseal":
         await autoseal(user_id)
     elif key[0] == "m":
@@ -1209,6 +1267,14 @@ async def cb_jar(cb: CallbackQuery):
         rows.append([Btn(text="➕ Додати бажання", callback_data="jar_add")])
     if total and not drawn:
         rows.append([Btn(text="🔄 Переписати всі бажання", callback_data="jar_reset")])
+    if total:
+        if u["wish_recall"]:
+            text += "\n\n💌 31 грудня 2027 року всі бажання повернуться до тебе."
+            rows.append([Btn(text=C.RECALL_NO_BUTTON, callback_data="recall:0")])
+        else:
+            if u["wish_recall"] == 0:
+                text += "\n\n🌬 Бажання лишаться таємницею."
+            rows.append([Btn(text="💌 Нагадай про бажання в кінці 2027", callback_data="recall:1")])
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(uid, text, reply_markup=kb(*rows))
 
@@ -1615,7 +1681,7 @@ async def cmd_help(message: Message):
         "/test — увімкнути/вимкнути тестовий режим для себе (усі ночі відкриті, розклад не діє)\n"
         "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3), "
         "<code>e3</code> (вечір 3), <code>closing</code>, <code>nudge</code> (нагадування 29 січня), "
-        "<code>autoseal</code> (запечатати відкриті конверти), <code>L3</code> (лист 3-ї ночі), "
+        "<code>autoseal</code> (запечатати відкриті конверти), <code>wishlist</code> (усі бажання 31 грудня), <code>L3</code> (лист 3-ї ночі), "
         "<code>W3</code> (конверт бажання 3-ї ночі)\n"
         "/reset_me — стерти свої картини, нотатки, бажання й розсилки\n"
         "/check_cards — перевірити, що всі картини колоди доступні\n"
@@ -1740,13 +1806,15 @@ async def cmd_send(message: Message):
         return
     key = (message.text or "").partition(" ")[2].strip()
     if key not in EVENT_TIME and key != "L1":
-        await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, nudge, autoseal, L1…L12, W1…W12")
+        await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, nudge, autoseal, wishlist, L1…L12, W1…W12")
         return
     if key[0] == "L":
         await send_letter(message.from_user.id, int(key[1:]))
     elif key == "autoseal":
         if not await autoseal(message.from_user.id):
             await message.answer("Немає що запечатувати: у відкритих ночах ще немає ні картини, ні нотаток.")
+    elif key == "wishlist" and not (get_user(message.from_user.id)["wish_recall"] and wishes_total(message.from_user.id)):
+        await message.answer("Список не прийде: банка порожня або ти не обирала «Нагадай мені».")
     elif key == "nudge" and not progress(message.from_user.id)[2]:
         await message.answer("Нагадування не потрібне: усі конверти запечатано, усі бажання відпущено.")
     else:
@@ -1779,7 +1847,7 @@ async def cmd_reset_me(message: Message):
     for table in ("draws", "notes", "wishes", "sent", "chest_picks"):
         db.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
     db.commit()
-    set_user(uid, writing_night=None, collecting_wishes=0)
+    set_user(uid, writing_night=None, collecting_wishes=0, wish_recall=None)
     await message.answer("Твої картини, нотатки, бажання й розсилки стерто 🧹")
 
 
@@ -1898,7 +1966,7 @@ async def on_message(message: Message):
                 await message.answer(f"🫙 Бажання {have} з {WISHES_TOTAL} у банці. Надсилай наступне.")
             else:
                 set_user(uid, collecting_wishes=0)
-                await message.answer(esc(C.WISHES_FULL), reply_markup=member_kb())
+                await send_jar_full(uid)
             return
 
     n = u["writing_night"]
