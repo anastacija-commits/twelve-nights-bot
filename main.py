@@ -161,6 +161,8 @@ bot_username = ""
 polling_tasks: dict[str, asyncio.Task] = {}
 card_file_ids: dict[int, str] = {}
 card_thumbs: dict[int, bytes] = {}
+picture_file_ids: dict[str, str] = {}
+PICTURES = Path(__file__).with_name("assets") / "pics"
 collage_busy: set[int] = set()
 card_image_urls: dict[int, str | None] = {}
 esc = html.escape
@@ -437,6 +439,26 @@ async def send_card(chat_id: int, card_id: int, caption: str):
     card_file_ids[card_id] = msg.photo[-1].file_id
 
 
+async def send_picture(chat_id: int, name: str, text: str, reply_markup=None):
+    """Картинка з assets/pics із текстом. Якщо текст не влазить у підпис, іде окремо; без картинки текст однаково дійде."""
+    as_caption = len(re.sub(r"<[^>]+>", "", html.unescape(text))) <= 1000
+    try:
+        msg = await bot.send_photo(
+            chat_id, picture_file_ids.get(name) or FSInputFile(PICTURES / f"{name}.jpg"),
+            caption=text if as_caption else None, reply_markup=reply_markup if as_caption else None,
+        )
+        if msg.photo:
+            picture_file_ids[name] = msg.photo[-1].file_id
+        if as_caption:
+            return
+    except TelegramForbiddenError:
+        raise
+    except Exception:
+        picture_file_ids.pop(name, None)
+        log.exception("Картинка %s", name)
+    await send_long(chat_id, text, reply_markup=reply_markup)
+
+
 async def card_input(card_id: int, download: bool = False):
     """Картина для альбому: збережений file_id, посилання або сам файл (якщо Telegram не впорався з посиланням)."""
     if card_id in card_file_ids:
@@ -662,7 +684,7 @@ async def send_evening(user_id: int, n: int, with_parable: bool = True):
     set_user(user_id, writing_night=n, collecting_wishes=0)
     if with_parable:
         text = C.EVENING_MENU.format(n=n, month_gen=C.MONTHS_GEN[n - 1])
-        await bot.send_message(user_id, esc(text), reply_markup=evening_kb(user_id, n))
+        await send_picture(user_id, f"night_{n}", esc(text), reply_markup=evening_kb(user_id, n))
         return
     await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n, with_notes=False))
 
@@ -677,7 +699,7 @@ async def send_letter(user_id: int, n: int):
     intro = C.LETTER_INTRO.format(
         today=today, night_label=night_label(n), month_dat=C.MONTHS_DAT[n - 1]
     )
-    await bot.send_message(user_id, f"✉️ <b>Лист із {n}-ї ночі</b>\n\n{esc(intro)}")
+    await send_picture(user_id, "letter", f"✉️ <b>Лист із {n}-ї ночі</b>\n\n{esc(intro)}")
     notes = get_notes(user_id, n)
     if not notes:
         await bot.send_message(user_id, esc(C.LETTER_NO_NOTES))
@@ -928,7 +950,7 @@ async def send_closing(user_id: int):
 
 
 async def send_prologue(user_id: int):
-    await send_long(user_id, f"🌙 {esc(C.PROLOGUE)}")
+    await send_picture(user_id, "prologue", f"🌙 {esc(C.PROLOGUE)}")
     await start_collecting(user_id)
 
 
@@ -955,7 +977,8 @@ async def send_wishlist(user_id: int):
     for i, w in enumerate(wishes, 1):
         media = "" if w["kind"] == "text" else f"({names.get(w['kind'], 'файл')} нижче)"
         lines.append(f"{i}. " + " ".join(x for x in (w["text"] or "", media) if x))
-    await send_long(user_id, esc(C.RECALL_LETTER + "\n\n" + "\n\n".join(lines)))
+    await send_picture(user_id, "solstice", esc(C.RECALL_LETTER))
+    await send_long(user_id, esc("\n\n".join(lines)))
     for i, w in enumerate(wishes, 1):
         if w["kind"] != "text":
             await bot.send_message(user_id, f"Бажання {i}:")
@@ -991,7 +1014,7 @@ async def start_collecting(user_id: int):
         return
     set_user(user_id, collecting_wishes=1)
     if have == 0:
-        await send_long(user_id, f"{esc(C.WISHES_INTRO)}\n\n<b>Надішли перше бажання 👇</b>")
+        await send_picture(user_id, "jar", f"{esc(C.WISHES_INTRO)}\n\n<b>Надішли перше бажання 👇</b>")
     else:
         await bot.send_message(user_id, f"🫙 У банці вже {have} з {WISHES_TOTAL}. Надішли наступне бажання 👇")
 
@@ -1026,7 +1049,7 @@ async def catch_up(user_id: int):
         mark_sent(user_id, k)
     opened = [n for n in range(1, 13) if morning_open(u, n)]
     if "prologue" in due and now < EVENT_TIME["closing"]:
-        await send_long(user_id, f"🌙 {esc(C.PROLOGUE)}")
+        await send_picture(user_id, "prologue", f"🌙 {esc(C.PROLOGUE)}")
     if not opened and "prologue" not in due:
         await bot.send_message(
             user_id,
@@ -1194,7 +1217,7 @@ async def cmd_start(message: Message):
     if is_paid(uid):
         await message.answer("Ти в грі 🌙", reply_markup=member_kb())
     else:
-        await send_long(uid, esc(C.ABOUT), reply_markup=guest_kb())
+        await send_picture(uid, "welcome", esc(C.ABOUT), reply_markup=guest_kb())
 
 
 @dp.message(Command("myid"))

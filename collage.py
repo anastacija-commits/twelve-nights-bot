@@ -1,6 +1,6 @@
 """Колаж «Мій 2027» для сторіс в Instagram: акварель, олівець і папір, 1080×1920.
 
-Тло й текстури намальовано заздалегідь (tools/make_collage_assets.py), тут бот лише ставить картини й підписи.
+Тло й текстури намальовано заздалегідь (tools/make_pictures.py), тут бот лише ставить картини й підписи.
 Один шрифт, один накрес, два розміри.
 """
 
@@ -16,15 +16,18 @@ W, H = 1080, 1920
 MARGIN = 66
 GAP_X, GAP_Y = 30, 10
 LABEL = 50                            # місце під назву місяця
-GRID_TOP, GRID_BOTTOM = 498, 1590     # згори й знизу Instagram накриває сторіс своїми кнопками
-FOOTER_Y = 1658
-PAPER, INK, GRAPHITE = (250, 248, 242), (38, 52, 92), (62, 64, 74)
+GRID_TOP, GRID_BOTTOM = 440, 1570     # згори й знизу Instagram накриває сторіс своїми кнопками
+FOOTER_Y = 1636
+PAPER, INK, GRAPHITE = (246, 245, 240), (66, 66, 74), (62, 64, 74)
+HOMOGLYPHS = str.maketrans({"і": "i", "ї": "ï", "І": "I", "Ї": "Ï"})    # у шрифті немає українських і/ї, латинські такі самі
 ROOT = Path(__file__).parent
 
 
 @lru_cache
 def _font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(ROOT / "fonts" / "Spectral-Light.ttf"), size)
+    font = ImageFont.truetype(str(ROOT / "fonts" / "Jost.ttf"), size)
+    font.set_variation_by_axes([220 if size > 60 else 320])
+    return font
 
 
 @lru_cache
@@ -116,11 +119,11 @@ def build(pictures: list[tuple[str, bytes]], title: str, footer: str) -> bytes:
     im.paste(Image.new("RGB", (W, H), GRAPHITE), (0, 0), pencil)
 
     draw = ImageDraw.Draw(im)
-    draw.text((MARGIN - 4, 362), title, font=_font(132), fill=PAPER, anchor="ls")
+    draw.text((MARGIN - 4, 350), title.translate(HOMOGLYPHS), font=_font(140), fill=INK, anchor="ls")
     small = _font(33)
     for x, y, label in spots:
-        draw.text((x + 1, y + 34), label, font=small, fill=INK, anchor="ls")
-    draw.text((MARGIN, FOOTER_Y), footer, font=small, fill=INK, anchor="ls")
+        draw.text((x + 1, y + 34), label.translate(HOMOGLYPHS), font=small, fill=INK, anchor="ls")
+    draw.text((MARGIN, FOOTER_Y), footer.translate(HOMOGLYPHS), font=small, fill=INK, anchor="ls")
 
     out = BytesIO()
     im.save(out, "JPEG", quality=94, subsampling=0)
