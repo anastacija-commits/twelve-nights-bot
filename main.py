@@ -51,6 +51,7 @@ from aiogram.types import (
     Message,
 )
 
+import collage
 import content as C
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -157,6 +158,8 @@ http: aiohttp.ClientSession | None = None
 bot_username = ""
 polling_tasks: dict[str, asyncio.Task] = {}
 card_file_ids: dict[int, str] = {}
+card_thumbs: dict[int, bytes] = {}
+collage_busy: set[int] = set()
 card_image_urls: dict[int, str | None] = {}
 esc = html.escape
 
@@ -470,6 +473,19 @@ async def send_album(chat_id: int, items: list[tuple[int, str]]):
         return
     # Зображення недоступні — краще назви, ніж нічого
     await bot.send_message(chat_id, esc("\n".join(caption for _, caption in items)))
+
+
+async def card_thumb(card_id: int) -> bytes:
+    """Зменшене зображення картини для колажу."""
+    if card_id not in card_thumbs:
+        url = await card_image_url(card_id) if http else None
+        if not url:
+            raise RuntimeError(f"немає зображення для картини {card_id}")
+        async with http.get(url, headers=HTTP_HEADERS) as resp:
+            resp.raise_for_status()
+            data = await resp.read()
+        card_thumbs[card_id] = await asyncio.to_thread(collage.make_thumb, data)
+    return card_thumbs[card_id]
 
 
 def card_signature(card_id: int) -> str:
@@ -813,6 +829,51 @@ async def autoseal(user_id: int) -> bool:
     return True
 
 
+def collage_row() -> list[Btn]:
+    return [Btn(text=C.COLLAGE_BUTTON, callback_data="collage")]
+
+
+@dp.callback_query(F.data == "collage")
+async def cb_collage(cb: CallbackQuery):
+    uid = cb.from_user.id
+    draws = [(n, get_draw(uid, n)) for n in range(1, 13)]
+    draws = [(n, d) for n, d in draws if d]
+    if not is_paid(uid) or not draws:
+        await cb.answer()
+        return
+    if uid in collage_busy:
+        await cb.answer("Уже складаю, ще мить ✨")
+        return
+    collage_busy.add(uid)
+    try:
+        await cb.answer("Складаю колаж ✨")
+        await bot.send_chat_action(uid, "upload_photo")
+        try:
+            pictures = []
+            for n, d in draws:
+                for attempt in range(2):
+                    try:
+                        pictures.append((C.MONTHS_NOM[n - 1].capitalize(), await card_thumb(d["card"])))
+                        break
+                    except Exception:  # одна недоступна картина не має зірвати весь колаж
+                        log.exception("Колаж: картина %s, спроба %s", d["card"], attempt + 1)
+            if not pictures:
+                raise RuntimeError("жодної картини не завантажено")
+            data = await asyncio.to_thread(
+                collage.build, pictures, C.COLLAGE_TITLE, C.COLLAGE_SUBTITLE, C.COLLAGE_FOOTER
+            )
+        except Exception:
+            log.exception("Колаж для %s", uid)
+            await bot.send_message(uid, esc(C.COLLAGE_FAILED), reply_markup=kb(collage_row()))
+            return
+        # Фото зручно переглянути, але Telegram його стискає, тому додаємо й файл
+        await bot.send_photo(uid, BufferedInputFile(data, filename="mij-2027.jpg"), caption=esc(C.COLLAGE_READY))
+        await bot.send_document(uid, BufferedInputFile(data, filename="mij-2027.jpg"), caption=esc(C.COLLAGE_FILE),
+                                disable_content_type_detection=True)
+    finally:
+        collage_busy.discard(uid)
+
+
 async def send_closing(user_id: int):
     draws = [(n, get_draw(user_id, n)) for n in range(1, 13)]
     pictures = [(d["card"], f"{C.MONTHS_NOM[n - 1].capitalize()} · {card_signature(d['card'])}") for n, d in draws if d]
@@ -826,6 +887,7 @@ async def send_closing(user_id: int):
             except Exception:
                 log.exception("Картини року для %s", user_id)
             await asyncio.sleep(1)
+        await bot.send_message(user_id, esc(C.COLLAGE_OFFER), reply_markup=kb(collage_row()))
     else:
         await send_long(user_id, esc(C.CLOSING_NO_PICTURES))
     all_done = not progress(user_id)[2]
@@ -1302,6 +1364,8 @@ async def cb_nights(cb: CallbackQuery):
     if not rows:
         await bot.send_message(uid, esc(C.BEFORE_START), reply_markup=member_kb())
         return
+    if has_sent(uid, "closing") and any(get_draw(uid, n) for n in range(1, 13)):
+        rows.append(collage_row())
     await bot.send_message(
         uid, "Твої ночі 🌙\n🌙 день відкрито · ✉️ конверт запечатано", reply_markup=kb(*rows)
     )
