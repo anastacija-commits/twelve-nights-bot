@@ -474,7 +474,7 @@ def evening_kb(uid: int, n: int) -> InlineKeyboardMarkup:
     if not get_draw(uid, n):
         rows.append([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     if not wish_for_night(uid, n):
-        rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
+        rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
     if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
         rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
     rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
@@ -1196,12 +1196,12 @@ async def cb_night(cb: CallbackQuery):
     if draw and draw["sealed_at"]:
         footer = f"✉️ Конверт запечатано — лист прийде 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}."
         if not wish_for_night(uid, n):
-            rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
+            rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
     else:
         footer = "День відкрито: усе можна робити в будь-якому порядку."
         rows.append([Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")])
         if not wish_for_night(uid, n):
-            rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
+            rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
         if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
             rows.append([Btn(text="🗝 Заглянути в Скриню мудрості", callback_data=f"chest:{n}")])
         rows.append([Btn(text=f"✉️ Запечатати конверт {C.MONTHS_GEN[n - 1]}", callback_data=f"seal:{n}")])
@@ -1343,7 +1343,7 @@ async def send_seal_check(uid: int, n: int):
     ]
     rows = []
     if not wish:
-        rows.append([Btn(text="✨ Відпустити бажання", callback_data=f"wish:{n}")])
+        rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
     rows.append([Btn(text="✍️ Додати нотатки чи фото", callback_data=f"write:{n}")])
     rows.append([Btn(text="✉️ Усе є, запечатати", callback_data=f"seal!:{n}")])
     await bot.send_message(uid, "\n".join(lines), reply_markup=kb(*rows))
@@ -1379,7 +1379,7 @@ async def cb_seal(cb: CallbackQuery):
     await cb.answer("Запечатано ✉️")
     rows = []
     if not wish_for_night(uid, n):
-        rows.append([Btn(text="✨ Витягнути бажання з банки", callback_data=f"wish:{n}")])
+        rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(
         uid,
