@@ -538,7 +538,7 @@ def tz_kb() -> InlineKeyboardMarkup:
 
 
 def picture_row(uid: int, n: int) -> list[Btn]:
-    return [Btn(text="✅ Картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")]
+    return [Btn(text="✓ Картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")]
 
 
 def wish_row(uid: int, n: int) -> list[Btn]:
@@ -550,7 +550,7 @@ def wish_row(uid: int, n: int) -> list[Btn]:
         return [Btn(text="🫙 Кому віддати бажання", callback_data=f"relq:{n}")]
     if not has_sent(uid, f"burn{n}"):
         return [Btn(text=C.RITUAL_BUTTON[wish["element"]], callback_data=f"burn:{n}")]
-    return [Btn(text="✅ Бажання відпущено", callback_data=f"wish:{n}")]
+    return [Btn(text="✓ Бажання відпущено", callback_data=f"wish:{n}")]
 
 
 def evening_kb(uid: int, n: int, with_notes: bool = True) -> InlineKeyboardMarkup:
@@ -1527,7 +1527,7 @@ async def send_seal_check(uid: int, n: int):
     words = sum(1 for x in notes if x["kind"] in ("text", "voice", "audio"))
     media = sum(1 for x in notes if x["kind"] in ("photo", "video", "video_note", "document"))
     wish = wish_for_night(uid, n)
-    ok, no = "✅", "▫️"
+    ok, no = "✓", "○"
     lines = [
         f"✉️ <b>Перш ніж запечатати лист на {C.MONTHS_NOM[n - 1]}</b>, перевір, чи нічого не забула:",
         "",
