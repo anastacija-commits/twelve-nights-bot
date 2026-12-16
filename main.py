@@ -426,10 +426,9 @@ def card_signature(card_id: int) -> str:
 
 
 def card_caption(card_id: int, body: str, extra: str = "", header: str = "Твоя картина дня") -> str:
-    caption = f"🖼 <b>{esc(header)}</b>\n\n{esc(body)}"
+    caption = f"🖼 <b>{esc(header)}</b>\n{esc(card_signature(card_id))}\n\n{esc(body)}"
     if extra:
         caption += f"\n\n<i>{esc(extra)}</i>"
-    caption += f"\n\n<tg-spoiler>{esc(card_signature(card_id))}</tg-spoiler>"
     return caption if len(caption) <= 1024 else caption[:1020] + "…"
 
 
