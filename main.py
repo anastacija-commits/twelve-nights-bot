@@ -15,7 +15,8 @@
   24.12 19:00          пролог + банка бажань (13 бажань)
   25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
   25.12–5.01 19:00     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
-  6.01 10:00           завершення: карти року, 13-те бажання, лист січня, підсумок
+  6.01 10:00           завершення: карти року, 13-те бажання, підсумок
+  7.01 10:00           лист січня
   29.01 12:00          нагадування тим, у кого лишилися незавершені ночі
   1.02 09:00           автоматичне запечатування відкритих конвертів
   1 число 10:00        лист місяця, з лютого (нотатки, фото, карта)
@@ -109,8 +110,8 @@ def month_last_day(m: int) -> date:
 
 
 def letter_day(n: int) -> str:
-    """Коли приходить лист: січневий — 6 січня, разом із завершенням гри, решта — 1 числа свого місяця."""
-    return f"{6 if n == 1 else 1} {C.MONTHS_GEN[n - 1]}"
+    """Коли приходить лист: січневий — 7 січня, наступного дня після завершення гри, решта — 1 числа свого місяця."""
+    return f"{7 if n == 1 else 1} {C.MONTHS_GEN[n - 1]}"
 
 
 def night_label(n: int) -> str:
@@ -137,7 +138,7 @@ EVENTS: list[tuple[str, datetime]] = sorted(
     + [("wishlist", at(date(LETTER_YEAR, 12, 21), EVENING_HOUR))]   # ніч зимового сонцестояння
     + [("nudge", at(date(2027, 1, 29), 12))]
     + [("autoseal", at(date(2027, 2, 1), LETTER_HOUR - 1))]   # після NOTES_DEADLINE і до листа лютого
-    + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)]
+    + [(f"L{m}", at(date(LETTER_YEAR, m, 7 if m == 1 else 1), LETTER_HOUR)) for m in range(1, 13)]
     + ([(f"W{m}", at(month_last_day(m), WISH_HOUR)) for m in range(1, 13)] if SHOW_WISH_REVEAL else []),
     key=lambda e: e[1],
 )
@@ -694,7 +695,7 @@ async def send_letter(user_id: int, n: int):
     if not draw or not draw["sealed_at"]:
         return
     night = C.NIGHTS[n - 1]
-    # Січневий лист може прийти й пізніше 6 січня, якщо ніч запечатали із запізненням.
+    # Січневий лист може прийти й пізніше 7 січня, якщо ніч запечатали із запізненням.
     today = f"{kyiv_today().day} {C.MONTHS_GEN[kyiv_today().month - 1]}" if n == 1 else letter_day(n)
     intro = C.LETTER_INTRO.format(
         today=today, night_label=night_label(n), month_dat=C.MONTHS_DAT[n - 1]
@@ -863,8 +864,8 @@ async def autoseal(user_id: int) -> bool:
     if not months:
         return False
     await bot.send_message(user_id, esc(C.AUTOSEALED.format(months=", ".join(C.MONTHS_NOM[n - 1] for n in months))))
-    if 1 in months and not has_sent(user_id, "L1"):
-        mark_sent(user_id, "L1")
+    if 1 in months and has_sent(user_id, "L1") and not has_sent(user_id, "L1x"):
+        mark_sent(user_id, "L1x")
         await send_letter(user_id, 1)
     return True
 
@@ -940,10 +941,6 @@ async def send_closing(user_id: int):
     await asyncio.sleep(1.5)
     await maybe_reveal_13th(user_id)
     await send_long(user_id, esc(C.CLOSING_AFTER))
-    draw1 = get_draw(user_id, 1)
-    if draw1 and draw1["sealed_at"] and not has_sent(user_id, "L1"):
-        mark_sent(user_id, "L1")
-        await send_letter(user_id, 1)
     if not all_done:
         await asyncio.sleep(1.5)
         await send_progress(user_id, C.PROGRESS_LEFT)
@@ -1674,9 +1671,8 @@ async def cb_seal(cb: CallbackQuery):
         f"✉️ Лист запечатано. Він прийде до тебе {letter_day(n)} {LETTER_YEAR} — разом із картиною цієї ночі.",
         reply_markup=kb(*rows),
     )
-    letter_key = "L1" if n == 1 else f"L{n}x"
-    letter_due = has_sent(uid, "closing") if n == 1 else has_sent(uid, f"L{n}")
-    if letter_due and not has_sent(uid, letter_key):
+    letter_key = f"L{n}x"
+    if has_sent(uid, f"L{n}") and not has_sent(uid, letter_key):
         mark_sent(uid, letter_key)
         await bot.send_message(uid, f"{letter_day(n)} уже настало, тож ось твій лист одразу 🌙")
         await send_letter(uid, n)
@@ -1828,7 +1824,7 @@ async def cmd_send(message: Message):
     if not is_admin(message):
         return
     key = (message.text or "").partition(" ")[2].strip()
-    if key not in EVENT_TIME and key != "L1":
+    if key not in EVENT_TIME:
         await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, nudge, autoseal, wishlist, L1…L12, W1…W12")
         return
     if key[0] == "L":
