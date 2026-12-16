@@ -1217,7 +1217,7 @@ async def cmd_start(message: Message):
     if is_paid(uid):
         await message.answer("Ти в грі 🌙", reply_markup=member_kb())
     else:
-        await send_picture(uid, "welcome", esc(C.ABOUT), reply_markup=guest_kb())
+        await send_picture(uid, "welcome", C.ABOUT, reply_markup=guest_kb())
 
 
 @dp.message(Command("myid"))
