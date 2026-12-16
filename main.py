@@ -425,7 +425,7 @@ def card_signature(card_id: int) -> str:
     return f"«{card['title']}», {card['artist']}, {card['year']}"
 
 
-def card_caption(card_id: int, body: str, extra: str = "", header: str = "Твоя карта дня") -> str:
+def card_caption(card_id: int, body: str, extra: str = "", header: str = "Твоя картина дня") -> str:
     caption = f"🖼 <b>{esc(header)}</b>\n\n{esc(body)}"
     if extra:
         caption += f"\n\n<i>{esc(extra)}</i>"
@@ -591,7 +591,7 @@ async def send_letter(user_id: int, n: int):
     for note in notes:
         await send_stored(user_id, note)
         await asyncio.sleep(0.05)
-    await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Карта цього місяця"))
+    await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Картина цього місяця"))
 
 
 async def send_wish_reveal(user_id: int, n: int):
@@ -701,7 +701,7 @@ async def send_closing(user_id: int):
     lines = []
     for n in range(1, 13):
         draw = get_draw(user_id, n)
-        card = card_signature(draw["card"]) if draw else "карту не витягнуто"
+        card = card_signature(draw["card"]) if draw else "картину не обрано"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
     await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines))
     portrait = build_portrait(user_id) if SHOW_PORTRAIT else None
@@ -1353,7 +1353,7 @@ async def cb_seal(cb: CallbackQuery):
         return
     draw = get_draw(uid, n)
     if not draw:
-        await cb.answer("Спершу витягни карту дня 🃏 — вона ляже в лист разом із нотатками", show_alert=True)
+        await cb.answer("Спершу отримай картину дня 🖼 — вона ляже в лист разом із нотатками", show_alert=True)
         return
     if draw["sealed_at"]:
         await cb.answer(f"Лист уже запечатано — він прийде 1 {C.MONTHS_GEN[n - 1]} ✉️", show_alert=True)
@@ -1376,7 +1376,7 @@ async def cb_seal(cb: CallbackQuery):
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(
         uid,
-        f"✉️ Лист запечатано. Він прийде до тебе 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR} — разом із картою цієї ночі.",
+        f"✉️ Лист запечатано. Він прийде до тебе 1 {C.MONTHS_GEN[n - 1]} {LETTER_YEAR} — разом із картиною цієї ночі.",
         reply_markup=kb(*rows),
     )
     letter_key = "L1" if n == 1 else f"L{n}x"
@@ -1410,7 +1410,7 @@ async def cmd_help(message: Message):
         "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3), "
         "<code>e3</code> (вечір 3), <code>closing</code>, <code>L3</code> (лист 3-ї ночі), "
         "<code>W3</code> (конверт бажання 3-ї ночі)\n"
-        "/reset_me — стерти свої карти, нотатки, бажання й розсилки\n"
+        "/reset_me — стерти свої картини, нотатки, бажання й розсилки\n"
         "/check_cards — перевірити, що всі картини колоди доступні\n"
         "/myid — твій Telegram ID"
     )
@@ -1568,7 +1568,7 @@ async def cmd_reset_me(message: Message):
         db.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
     db.commit()
     set_user(uid, writing_night=None, collecting_wishes=0)
-    await message.answer("Твої карти, нотатки, бажання й розсилки стерто 🧹")
+    await message.answer("Твої картини, нотатки, бажання й розсилки стерто 🧹")
 
 
 # ---------------------------------------------------------------- покупка
