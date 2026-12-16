@@ -15,7 +15,9 @@
   24.12 19:00          пролог + банка бажань (13 бажань)
   25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
   25.12–5.01 19:00     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
-  6.01 10:00           завершення: карти року, 13-те бажання, лист січня
+  6.01 10:00           завершення: карти року, 13-те бажання, лист січня, підсумок
+  29.01 12:00          нагадування тим, у кого лишилися незавершені ночі
+  1.02 09:00           автоматичне запечатування відкритих конвертів
   1 число 10:00        лист місяця, з лютого (нотатки, фото, карта)
   останній день 19:00  конверт місяця: бажання, витягнуте наосліп
 """
@@ -129,6 +131,8 @@ EVENTS: list[tuple[str, datetime]] = sorted(
     + [(f"m{n}", at(night_date(n), MORNING_HOUR)) for n in range(1, 13)]
     + [(f"e{n}", at(night_date(n), EVENING_HOUR)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
+    + [("nudge", at(date(2027, 1, 29), 12))]
+    + [("autoseal", at(date(2027, 2, 1), LETTER_HOUR - 1))]   # після NOTES_DEADLINE і до листа лютого
     + [(f"L{m}", at(date(LETTER_YEAR, m, 1), LETTER_HOUR)) for m in range(2, 13)]
     + ([(f"W{m}", at(month_last_day(m), WISH_HOUR)) for m in range(1, 13)] if SHOW_WISH_REVEAL else []),
     key=lambda e: e[1],
@@ -711,6 +715,62 @@ def build_portrait(user_id: int) -> str | None:
     return "\n\n".join(parts)
 
 
+def progress(user_id: int) -> tuple[int, int, list[list[Btn]]]:
+    """Скільки конвертів запечатано, скільки бажань відпущено і кнопки до незавершених ночей."""
+    sealed = released = 0
+    rows = []
+    for n in range(1, 13):
+        draw, wish = get_draw(user_id, n), wish_for_night(user_id, n)
+        is_sealed = bool(draw and draw["sealed_at"])
+        is_released = bool(wish and wish["element"])
+        sealed += is_sealed
+        released += is_released
+        if is_sealed and is_released:
+            continue
+        left = " ".join(x for x in ("" if is_sealed else "✉️", "" if is_released else "🫙") if x)
+        rows.append([Btn(text=f"Ніч {n} · {C.MONTHS_NOM[n - 1]} · лишилося {left}", callback_data=f"night:{n}")])
+    return sealed, released, rows
+
+
+async def send_progress(user_id: int, template: str):
+    sealed, released, rows = progress(user_id)
+    if not rows:
+        return
+    text = template.format(sealed=sealed, released=released)
+    if released < 12:
+        text += f"\n\n{C.PROGRESS_WISH_13}"
+    await bot.send_message(user_id, esc(text), reply_markup=kb(*rows))
+
+
+async def send_nudge(user_id: int):
+    u = get_user(user_id)
+    if u and catch_up_allowed(u):
+        await send_progress(user_id, C.PROGRESS_NUDGE)
+
+
+async def autoseal(user_id: int):
+    """Після 31 січня запечатуємо відкриті конверти, де є картина або нотатки, щоб листи не загубилися."""
+    months = []
+    for n in range(1, 13):
+        draw = get_draw(user_id, n)
+        if (draw and draw["sealed_at"]) or not (draw or get_notes(user_id, n)):
+            continue
+        now = int(time.time())
+        if not draw:  # нотатки є, а картину не обрали — обираємо навмання
+            card_id = random.SystemRandom().randrange(len(C.CARDS))
+            db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (user_id, n, card_id, now))
+        db.execute("UPDATE draws SET sealed_at=? WHERE user_id=? AND night=?", (now, user_id, n))
+        months.append(n)
+    db.commit()
+    set_user(user_id, writing_night=None)
+    if not months:
+        return
+    await bot.send_message(user_id, esc(C.AUTOSEALED.format(months=", ".join(C.MONTHS_NOM[n - 1] for n in months))))
+    if 1 in months and not has_sent(user_id, "L1"):
+        mark_sent(user_id, "L1")
+        await send_letter(user_id, 1)
+
+
 async def send_closing(user_id: int):
     lines = []
     for n in range(1, 13):
@@ -718,6 +778,9 @@ async def send_closing(user_id: int):
         card = card_signature(draw["card"]) if draw else "картину не обрано"
         lines.append(f"{C.MONTHS_NOM[n - 1].capitalize()} — {esc(card)}")
     await send_long(user_id, f"{esc(C.CLOSING)}\n\n" + "\n".join(lines))
+    all_done = not progress(user_id)[2]
+    if all_done:
+        await bot.send_message(user_id, esc(C.PROGRESS_DONE))
     portrait = build_portrait(user_id) if SHOW_PORTRAIT else None
     if portrait:
         await asyncio.sleep(1.5)
@@ -729,6 +792,9 @@ async def send_closing(user_id: int):
     if draw1 and draw1["sealed_at"] and not has_sent(user_id, "L1"):
         mark_sent(user_id, "L1")
         await send_letter(user_id, 1)
+    if not all_done:
+        await asyncio.sleep(1.5)
+        await send_progress(user_id, C.PROGRESS_LEFT)
 
 
 async def send_prologue(user_id: int):
@@ -753,6 +819,10 @@ async def run_event(user_id: int, key: str):
         await send_prologue(user_id)
     elif key == "closing":
         await send_closing(user_id)
+    elif key == "nudge":
+        await send_nudge(user_id)
+    elif key == "autoseal":
+        await autoseal(user_id)
     elif key[0] == "m":
         await send_morning(user_id, int(key[1:]))
     elif key[0] == "e":
@@ -1251,6 +1321,9 @@ async def cb_draw(cb: CallbackQuery):
         await cb.answer()
         await send_card(uid, existing["card"], card_caption(existing["card"]))
         return
+    if not catch_up_allowed(u):
+        await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
+        return
     card_id = random.SystemRandom().randrange(len(C.CARDS))
     try:
         db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (uid, n, card_id, int(time.time())))
@@ -1422,7 +1495,8 @@ async def cmd_help(message: Message):
         "<b>Тестування</b>\n"
         "/test — увімкнути/вимкнути тестовий режим для себе (усі ночі відкриті, розклад не діє)\n"
         "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3), "
-        "<code>e3</code> (вечір 3), <code>closing</code>, <code>L3</code> (лист 3-ї ночі), "
+        "<code>e3</code> (вечір 3), <code>closing</code>, <code>nudge</code> (нагадування 29 січня), "
+        "<code>autoseal</code> (запечатати відкриті конверти), <code>L3</code> (лист 3-ї ночі), "
         "<code>W3</code> (конверт бажання 3-ї ночі)\n"
         "/reset_me — стерти свої картини, нотатки, бажання й розсилки\n"
         "/check_cards — перевірити, що всі картини колоди доступні\n"
@@ -1547,7 +1621,7 @@ async def cmd_send(message: Message):
         return
     key = (message.text or "").partition(" ")[2].strip()
     if key not in EVENT_TIME and key != "L1":
-        await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, L1…L12, W1…W12")
+        await message.answer("Ключі: prologue, m1…m12, e1…e12, closing, nudge, autoseal, L1…L12, W1…W12")
         return
     if key[0] == "L":
         await send_letter(message.from_user.id, int(key[1:]))
