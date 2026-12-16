@@ -621,7 +621,7 @@ async def send_morning(user_id: int, n: int):
 def evening_text(n: int) -> str:
     return (
         f"🌙 <b>Вечір {n}-ї ночі</b>\n"
-        f"<i>Ніч з {night_label(n)} — вона належить {C.MONTHS_DAT[n - 1]}.</i>\n\n"
+        f"<i>Ніч з {night_label(n)} належить {C.MONTHS_DAT[n - 1]}.</i>\n\n"
         + C.EVENING_NOTES.format(
             look_title=esc(C.EVENING_LOOK[n - 1][0]),
             look_text=esc(C.EVENING_LOOK[n - 1][1]),
@@ -1060,8 +1060,8 @@ async def catch_up(user_id: int):
     if opened:
         await bot.send_message(
             user_id,
-            f"Уже відкрито ночей: {len(opened)}. Вони чекають на тебе в меню «Мої ночі» — "
-            "проходь у своєму темпі, до 31 січня можна наздогнати все.",
+            f"Уже відкрито ночей: {len(opened)}. Вони чекають на тебе в меню «Мої ночі». "
+            "Час, щоб пройти їх у своєму темпі, є до 31 січня.",
             reply_markup=member_kb(),
         )
     if "prologue" in due and now < EVENT_TIME["closing"]:
@@ -1245,7 +1245,7 @@ async def cb_tz(cb: CallbackQuery):
     if value == "other":
         set_user(uid, awaiting_time=1)
         await cb.answer()
-        await bot.send_message(uid, "Напиши, котра в тебе зараз година — наприклад, <code>14:30</code>")
+        await bot.send_message(uid, "Напиши, котра в тебе зараз година, наприклад <code>14:30</code>")
         return
     await cb.answer("Збережено ✨")
     await apply_offset(uid, int(value))
@@ -1310,7 +1310,7 @@ async def cb_jar_add(cb: CallbackQuery):
 async def cb_jar_reset(cb: CallbackQuery):
     uid = cb.from_user.id
     if not is_paid(uid) or wishes_drawn(uid):
-        await cb.answer("Бажання вже почали витягати — переписати банку не можна", show_alert=True)
+        await cb.answer("Перші бажання вже відпущено, тому переписати банку не можна", show_alert=True)
         return
     await cb.answer()
     db.execute("DELETE FROM wishes WHERE user_id=?", (uid,))
@@ -1485,10 +1485,10 @@ async def cb_night(cb: CallbackQuery):
     if tale_pick(uid, n) is not None:
         rows.append([Btn(text="📜 Історія зі скрині", callback_data=f"parable:{n}")])
     if draw and draw["sealed_at"]:
-        footer = f"✉️ Конверт запечатано — лист прийде {letter_day(n)} {LETTER_YEAR}."
+        footer = f"✉️ Конверт запечатано. Лист прийде {letter_day(n)} {LETTER_YEAR}."
         rows.append(wish_row(uid, n))
     else:
-        footer = "День відкрито: усе можна робити в будь-якому порядку."
+        footer = "Цей день відкрито. Порядок обираєш ти."
         rows.append([Btn(text="✍️ Записати нотатки дня", callback_data=f"write:{n}")])
         rows.append(wish_row(uid, n))
         if SHOW_CHEST and tale_pick(uid, n) is None and chest_left(uid):
@@ -1615,12 +1615,12 @@ async def send_seal_check(uid: int, n: int):
     wish = wish_for_night(uid, n)
     ok, no = "✓", "○"
     lines = [
-        f"✉️ <b>Перш ніж запечатати лист на {C.MONTHS_NOM[n - 1]}</b>, перевір, чи нічого не забула:",
+        f"✉️ <b>Перш ніж запечатати лист на {C.MONTHS_NOM[n - 1]}</b>, поглянь, чи все на місці:",
         "",
         f"{ok} Картина дня",
-        f"{ok if words else no} Нотатки дня" + (f" ({words})" if words else " — ще порожньо"),
-        f"{ok if media else no} Фото" + (f" ({media})" if media else " — немає"),
-        f"{ok if wish else no} Бажання з банки" + (" — відпущено" if wish else " — ще не відпущене"),
+        f"{ok if words else no} Нотатки дня" + (f" ({words})" if words else ": ще порожньо"),
+        f"{ok if media else no} Фото" + (f" ({media})" if media else ": поки немає"),
+        f"{ok if wish else no} Бажання з банки" + (": відпущено" if wish else ": ще в банці"),
         "",
         f"💌 Чи написала ти кілька слів собі в {C.MONTHS_NOM[n - 1]}?",
         "",
@@ -1645,10 +1645,10 @@ async def cb_seal(cb: CallbackQuery):
         return
     draw = get_draw(uid, n)
     if not draw:
-        await cb.answer("Спершу отримай картину дня 🖼 — вона ляже в лист разом із нотатками", show_alert=True)
+        await cb.answer("Спершу отримай картину дня 🖼 Вона ляже в лист разом із нотатками", show_alert=True)
         return
     if draw["sealed_at"]:
-        await cb.answer(f"Лист уже запечатано — він прийде {letter_day(n)} ✉️", show_alert=True)
+        await cb.answer(f"Лист уже запечатано. Він прийде {letter_day(n)} ✉️", show_alert=True)
         return
     if not catch_up_allowed(u):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
@@ -1668,7 +1668,7 @@ async def cb_seal(cb: CallbackQuery):
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(
         uid,
-        f"✉️ Лист запечатано. Він прийде до тебе {letter_day(n)} {LETTER_YEAR} — разом із картиною цієї ночі.",
+        f"✉️ Лист запечатано. Він прийде до тебе {letter_day(n)} {LETTER_YEAR} разом із картиною цієї ночі.",
         reply_markup=kb(*rows),
     )
     letter_key = f"L{n}x"
@@ -1909,14 +1909,14 @@ async def cb_buy(cb: CallbackQuery):
     await cb.answer()
     await bot.send_message(
         uid,
-        f"<b>12 чарівних ночей</b> — {price} грн\n\n"
+        f"<b>12 чарівних ночей</b>, {price} грн\n\n"
         "Натисни «Оплатити», щоб перейти на захищену сторінку оплати monobank. "
         "Після оплати бот привітає тебе в цьому чаті протягом хвилини.\n\n"
         "Посилання на оплату дійсне 1 годину.\n\n"
         f'<i>Оплата є підтвердженням приєднання до <a href="{OFFER_URL}">публічної оферти</a>.</i>',
         reply_markup=kb(
             [Btn(text=f"💳 Оплатити {price} грн", url=page_url)],
-            [Btn(text="✅ Я оплатила — перевірити", callback_data=f"check:{invoice_id}")],
+            [Btn(text="✅ Я оплатила, перевірити", callback_data=f"check:{invoice_id}")],
         ),
         link_preview_options=LinkPreviewOptions(is_disabled=True),
     )
@@ -1941,9 +1941,9 @@ async def cb_check(cb: CallbackQuery):
     if status == "success":
         await cb.answer("Оплату підтверджено ✅")
     elif status in PENDING_STATUSES:
-        await cb.answer("Оплату ще не отримано. Якщо ти щойно оплатила — зачекай хвилину.", show_alert=True)
+        await cb.answer("Оплату ще не отримано. Якщо ти щойно оплатила, зачекай, будь ласка, хвилину.", show_alert=True)
     elif status == "failure":
-        await cb.answer("Оплата не пройшла. Спробуй ще раз — можна іншою карткою.", show_alert=True)
+        await cb.answer("Оплата не пройшла. Спробуй, будь ласка, ще раз або іншою карткою.", show_alert=True)
     else:
         await cb.answer("Цей рахунок уже недійсний. Натисни «Приєднатися» ще раз.", show_alert=True)
 
@@ -1992,7 +1992,7 @@ async def on_message(message: Message):
     draw = get_draw(uid, n) if n else None
     if not n or (draw and draw["sealed_at"]) or not catch_up_allowed(u):
         await message.answer(
-            "Щоб записати вечірні нотатки, відкрий потрібну ніч у меню «Мої ночі» і натисни «Вечірні нотатки».",
+            "Щоб записати вечірні нотатки, відкрий потрібну ніч у меню «Мої ночі» і натисни «Записати нотатки дня».",
             reply_markup=member_kb(),
         )
         return
