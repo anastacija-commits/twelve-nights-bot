@@ -1969,7 +1969,7 @@ async def on_message(message: Message):
 
     if u["collecting_wishes"]:
         if kind not in {"text", "photo", "voice", "video_note"}:
-            await message.answer("Бажання можна покласти текстом, фото записки або голосовим 🫙")
+            await message.answer("Бажання можна покласти текстом, голосовим або фото, по одному в кожному повідомленні 🫙")
             return
         have = wishes_total(uid)
         if have >= WISHES_TOTAL:
