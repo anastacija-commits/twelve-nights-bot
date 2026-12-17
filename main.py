@@ -542,7 +542,6 @@ def kb(*rows: list[Btn]) -> InlineKeyboardMarkup:
 def guest_kb() -> InlineKeyboardMarkup:
     return kb(
         [Btn(text=f"✨ Приєднатись за {current_price()} грн", callback_data="buy")],
-        [Btn(text="📖 Як це працює", callback_data="how")],
         [Btn(text="📄 Публічна оферта", url=OFFER_URL)],
     )
 
