@@ -1341,7 +1341,7 @@ async def cb_jar(cb: CallbackQuery):
         else:
             if u["wish_recall"] == 0:
                 text += "\n\n🌬 Бажання лишаться таємницею."
-            rows.append([Btn(text="💌 Нагадай про бажання", callback_data="recall:1")])
+            rows.append([Btn(text=C.RECALL_YES_BUTTON, callback_data="recall:1")])
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(uid, text, reply_markup=kb(*rows))
 
@@ -1911,7 +1911,7 @@ async def cmd_send(message: Message):
         if not await autoseal(message.from_user.id):
             await message.answer("Немає що запечатувати: у відкритих ночах ще немає ні картини, ні нотаток.")
     elif key == "wishlist" and not (get_user(message.from_user.id)["wish_recall"] and wishes_total(message.from_user.id)):
-        await message.answer("Список не прийде: банка порожня або ти не обирала «Нагадай мені».")
+        await message.answer("Список не прийде: банка порожня або ти не обирала нагадування.")
     elif key == "nudge" and not progress(message.from_user.id)[2]:
         await message.answer("Нагадування не потрібне: усі конверти запечатано, усі бажання відпущено.")
     else:
