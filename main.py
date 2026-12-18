@@ -599,7 +599,7 @@ def morning_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
     return (
         f"☀️ <b>Ранок {n}-ї ночі · {esc(night['title'])}</b>\n"
-        f"<i>Ніч з {night_label(n)} · {C.MONTHS_NOM[n - 1]}</i>\n\n"
+        f"<i>Ніч з {night_label(n)} · провісниця {C.MONTHS_GEN[n - 1]}</i>\n\n"
         f"{esc(night['morning_text'])}\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}"
     )
