@@ -190,7 +190,7 @@ def build_wish(text: str | None, photo: bytes | None, kicker: str, title: str, f
             draw.text(((x0 + x1) / 2, top + i * step), line, font=font, fill=INK, anchor="mm")
 
     if pledge:
-        draw.text((W / 2, 1525), pledge.translate(HOMOGLYPHS), font=_font(44), fill=INK, anchor="ms")
+        draw.text((W / 2, 1525), pledge, font=_text_font(42), fill=INK, anchor="ms")
     draw.text((MARGIN, FOOTER_Y), footer.translate(HOMOGLYPHS), font=_font(33), fill=INK, anchor="ls")
     out = BytesIO()
     im.save(out, "JPEG", quality=94, subsampling=0)
