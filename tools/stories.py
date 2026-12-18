@@ -39,7 +39,29 @@ def twelve(path):
     sky(A, 70, 1010, 140, 900, 9, rs=(10, 24))
     A.save(path)
 
+def title(path):
+    """Сторіс із назвою: заголовок і місяць угорі, гори внизу, посередині місце для стікера-посилання."""
+    A = Art(1080, 1920, 104)
+    moons(A, 830, 400, 165, .5, n=8, gap=7)
+    stars(A, [(1010, 200, 22), (960, 150, 11), (640, 260, 14), (1030, 640, 12)],
+          dots=[(700, 180, 3), (980, 560, 2.8), (620, 600, 2.6)])
+    A.text(84, 420, '12', 250, 200)
+    A.text(92, 560, 'чарівних', 112, 250)
+    A.text(92, 680, 'ночей', 112, 250)
+    ruler(A, 96, 520, 760)
+    A.text(96, 822, '24 грудня — 6 січня', 40, 300)
+    A.text(96, 880, 'гра-ритуал у Telegram', 40, 300)
+    # гори внизу, над рядком відповіді Instagram
+    mountain(A, 60, 600, 330, 1430, 1660, k=.5, gap=10, gold=.3)
+    mountain(A, 450, 1060, 780, 1490, 1660, col='graphite', k=.4, ang=118, gap=10)
+    snow(A, 160, 960, 1420, 1610, 9, (26, 50)); goldfeather(A, 900, 1400, 110, 64)
+    A.line([(40, 1660), (1040, 1660)], wd=1.5, dark=170, over=10)
+    sky(A, 80, 1000, 1000, 1330, 5, rs=(9, 20))
+    A.text(96, 938, '@pani_lozynska', 40, 300)
+    A.save(path)
+
+
 if __name__ == '__main__':
-    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve']
+    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title']
     for w in which:
         globals()[w](f'/tmp/story-{w}.jpg')
