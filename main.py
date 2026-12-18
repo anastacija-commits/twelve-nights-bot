@@ -564,7 +564,7 @@ def member_kb() -> InlineKeyboardMarkup:
     return kb(
         [Btn(text="🌙 Мої ночі", callback_data="nights")],
         [Btn(text="🫙 Банка бажань", callback_data="jar")],
-        [Btn(text="📖 Як це працює", callback_data="how"), Btn(text="🕰 Мій час", callback_data="tzmenu")],
+        [Btn(text="📖 Як це працює", callback_data="how")],
     )
 
 
@@ -1100,7 +1100,7 @@ async def catch_up(user_id: int):
             esc(C.BEFORE_START),
             reply_markup=kb(
                 [Btn(text="🫙 Наповнити банку бажань", callback_data="jar_add")],
-                [Btn(text="📖 Як це працює", callback_data="how"), Btn(text="🕰 Мій час", callback_data="tzmenu")],
+                [Btn(text="📖 Як це працює", callback_data="how")],
             ),
         )
         return
@@ -1272,7 +1272,14 @@ async def cmd_myid(message: Message):
 @dp.callback_query(F.data == "how")
 async def cb_how(cb: CallbackQuery):
     await cb.answer()
-    markup = member_kb() if is_paid(cb.from_user.id) else guest_kb()
+    if is_paid(cb.from_user.id):  # часовий пояс змінюють рідко, тож кнопка живе тут, а не в головному меню
+        markup = kb(
+            [Btn(text="🌙 Мої ночі", callback_data="nights")],
+            [Btn(text="🫙 Банка бажань", callback_data="jar")],
+            [Btn(text="🕰 Змінити часовий пояс", callback_data="tzmenu")],
+        )
+    else:
+        markup = guest_kb()
     await send_long(cb.from_user.id, C.HOW_IT_WORKS, reply_markup=markup)
 
 
