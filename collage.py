@@ -153,10 +153,10 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
     return [l for l in lines if l] or [""]
 
 
-BOX = (MARGIN + 20, 650, W - MARGIN - 20, 1480)   # рамка для бажання, у безпечній зоні сторіс
+BOX = (MARGIN + 20, 650, W - MARGIN - 20, 1430)   # рамка для бажання, у безпечній зоні сторіс
 
 
-def build_wish(text: str | None, photo: bytes | None, kicker: str, title: str, footer: str) -> bytes:
+def build_wish(text: str | None, photo: bytes | None, kicker: str, title: str, footer: str, pledge: str = "") -> bytes:
     """Сторіс 1080×1920: тринадцяте бажання словами або фото в рамці від руки. Повертає JPEG."""
     im = _asset("collage_bg.jpg", "RGB").copy()
     x0, y0, x1, y1 = BOX
@@ -189,6 +189,8 @@ def build_wish(text: str | None, photo: bytes | None, kicker: str, title: str, f
         for i, line in enumerate(lines):
             draw.text(((x0 + x1) / 2, top + i * step), line, font=font, fill=INK, anchor="mm")
 
+    if pledge:
+        draw.text((W / 2, 1525), pledge.translate(HOMOGLYPHS), font=_font(44), fill=INK, anchor="ms")
     draw.text((MARGIN, FOOTER_Y), footer.translate(HOMOGLYPHS), font=_font(33), fill=INK, anchor="ls")
     out = BytesIO()
     im.save(out, "JPEG", quality=94, subsampling=0)

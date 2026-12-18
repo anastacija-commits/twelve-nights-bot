@@ -759,7 +759,7 @@ async def send_wish_card(user_id: int, wish: sqlite3.Row):
         else:
             text = C.WISH_13_VOICE
         data = await asyncio.to_thread(
-            collage.build_wish, text, photo, C.WISH_CARD_KICKER, C.WISH_CARD_TITLE, C.COLLAGE_FOOTER
+            collage.build_wish, text, photo, C.WISH_CARD_KICKER, C.WISH_CARD_TITLE, C.COLLAGE_FOOTER, C.WISH_CARD_PLEDGE
         )
         await bot.send_photo(user_id, BufferedInputFile(data, filename="13-bazhannia.jpg"))
         await bot.send_document(user_id, BufferedInputFile(data, filename="13-bazhannia.jpg"),
