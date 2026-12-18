@@ -241,6 +241,10 @@ if "collecting_wishes" not in _user_cols:
     db.execute("ALTER TABLE users ADD COLUMN collecting_wishes INTEGER NOT NULL DEFAULT 0")
 if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажання 21.12.2027, 0 — лишити таємницею, NULL — ще не обрала
     db.execute("ALTER TABLE users ADD COLUMN wish_recall INTEGER")
+if "dream_night" not in _user_cols:  # ніч, до листа якої зараз дописуємо сон
+    db.execute("ALTER TABLE users ADD COLUMN dream_night INTEGER")
+if "dream" not in {r[1] for r in db.execute("PRAGMA table_info(notes)")}:
+    db.execute("ALTER TABLE notes ADD COLUMN dream INTEGER NOT NULL DEFAULT 0")
 if "element" not in {r[1] for r in db.execute("PRAGMA table_info(wishes)")}:
     db.execute("ALTER TABLE wishes ADD COLUMN element TEXT")
 db.commit()
@@ -259,6 +263,8 @@ def ensure_user(user_id: int):
 
 
 def set_user(user_id: int, **fields):
+    if ("writing_night" in fields or "collecting_wishes" in fields) and "dream_night" not in fields:
+        fields["dream_night"] = None  # почала писати щось інше — запис сну завершено
     cols = ", ".join(f"{k}=?" for k in fields)
     db.execute(f"UPDATE users SET {cols} WHERE user_id=?", (*fields.values(), user_id))
     db.commit()
@@ -606,9 +612,15 @@ def morning_text(n: int) -> str:
     )
 
 
+def dream_row(n: int) -> list[Btn]:
+    return [Btn(text="💤 Записати сон минулої ночі", callback_data=f"dream:{n}")]
+
+
 def morning_kb(uid: int, n: int) -> InlineKeyboardMarkup:
     rows = [[Btn(text="📖 Налаштування на день", callback_data=f"arch:{n}")]]
     rows.append([Btn(text="🖼 Моя картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
+    if n >= 2:
+        rows.append(dream_row(n - 1))
     return kb(*rows)
 
 
@@ -695,11 +707,18 @@ async def send_letter(user_id: int, n: int):
     )
     await send_picture(user_id, "letter", f"✉️ <b>Лист із {n}-ї ночі</b>\n\n{esc(intro)}")
     notes = get_notes(user_id, n)
-    if not notes:
+    day_notes = [x for x in notes if not x["dream"]]
+    dreams = [x for x in notes if x["dream"]]
+    if not day_notes:
         await bot.send_message(user_id, esc(C.LETTER_NO_NOTES))
-    for note in notes:
+    for note in day_notes:
         await send_stored(user_id, note)
         await asyncio.sleep(0.05)
+    if dreams:
+        await bot.send_message(user_id, esc(C.LETTER_DREAM))
+        for note in dreams:
+            await send_stored(user_id, note)
+            await asyncio.sleep(0.05)
     await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Картина цього місяця"))
 
 
@@ -934,6 +953,7 @@ async def send_closing(user_id: int):
     await asyncio.sleep(1.5)
     await maybe_reveal_13th(user_id)
     await send_long(user_id, esc(C.CLOSING_AFTER))
+    await bot.send_message(user_id, esc(C.DREAM_LAST), reply_markup=kb(dream_row(12)))
     if not all_done:
         await asyncio.sleep(1.5)
         await send_progress(user_id, C.PROGRESS_LEFT)
@@ -1584,6 +1604,18 @@ async def cb_chest(cb: CallbackQuery):
         await bot.send_message(uid, "Що ще хочеш зробити цього вечора?", reply_markup=evening_kb(uid, n))
 
 
+@dp.callback_query(F.data.startswith("dream:"))
+async def cb_dream(cb: CallbackQuery):
+    uid = cb.from_user.id
+    n = int(cb.data.split(":")[1])
+    u = get_user(uid)
+    await cb.answer()
+    if not u or not u["paid_at"] or not 1 <= n <= 12 or has_sent(uid, f"L{n}"):
+        return
+    set_user(uid, writing_night=None, collecting_wishes=0, dream_night=n)
+    await bot.send_message(uid, esc(C.DREAM_ASK.format(month_gen=C.MONTHS_GEN[n - 1])))
+
+
 @dp.callback_query(F.data.startswith("write:"))
 async def cb_write(cb: CallbackQuery):
     uid = cb.from_user.id
@@ -1980,6 +2012,19 @@ async def on_message(message: Message):
                 set_user(uid, collecting_wishes=0)
                 await send_jar_full(uid)
             return
+
+    if u["dream_night"] and not has_sent(uid, f"L{u['dream_night']}"):
+        n = u["dream_night"]
+        if not kind:
+            await message.answer("Такий формат не вдасться зберегти 🙈 Надішли текст, голосове, фото чи відео.")
+            return
+        db.execute(
+            "INSERT INTO notes (user_id, night, kind, text, file_id, created_at, dream) VALUES (?,?,?,?,?,?,1)",
+            (uid, n, kind, text, file_id, int(time.time())),
+        )
+        db.commit()
+        await message.answer(esc(C.DREAM_SAVED.format(month_gen=C.MONTHS_GEN[n - 1])), reply_markup=menu_kb())
+        return
 
     n = u["writing_night"]
     draw = get_draw(uid, n) if n else None
