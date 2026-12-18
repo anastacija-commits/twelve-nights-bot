@@ -328,7 +328,7 @@ def evening_open(u: sqlite3.Row, n: int) -> bool:
     return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), *NIGHT_EVENING)
 
 
-SEAL_HOUR = 12   # лист ночі n запечатується сам опівдні наступного дня: є час дописати сон
+SEAL_HOUR = MORNING_HOUR   # лист дня n запечатується сам наступного ранку; сон дописують кнопкою
 
 
 def seal_time(n: int) -> datetime:
@@ -336,7 +336,7 @@ def seal_time(n: int) -> datetime:
 
 
 def current_night(u: sqlite3.Row) -> int | None:
-    """У лист якої ночі зараз іде все, що пише учасниця. Зранку до полудня — ще в лист минулої ночі (сни)."""
+    """У лист якого дня зараз іде все, що пише учасниця: від ранку цього дня до ранку наступного."""
     if u["test_mode"]:
         return u["writing_night"]
     now = local_now(u)
@@ -664,7 +664,7 @@ def morning_text(n: int) -> str:
 
 
 def dream_row(n: int) -> list[Btn]:
-    return [Btn(text="💤 Записати сон минулої ночі", callback_data=f"dream:{n}")]
+    return [Btn(text="💤 Записати сон у вчорашній лист", callback_data=f"dream:{n}")]
 
 
 def morning_kb(uid: int, n: int) -> InlineKeyboardMarkup:
@@ -679,11 +679,10 @@ async def send_morning(user_id: int, n: int):
     if get_user(user_id)["test_mode"]:
         set_user(user_id, writing_night=n)
     text = C.MORNING_GREETING.format(n=n, month_gen=C.MONTHS_GEN[n - 1], year=LETTER_YEAR)
+    rows = [] if get_draw(user_id, n) else [[Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")]]
     if n >= 2:
-        text += "\n\n" + C.MORNING_DREAM.format(month_gen=C.MONTHS_GEN[n - 2])
-    draw = get_draw(user_id, n)
-    markup = None if draw else kb([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
-    await bot.send_message(user_id, esc(text), reply_markup=markup)
+        rows.append(dream_row(n - 1))
+    await bot.send_message(user_id, esc(text), reply_markup=kb(*rows) if rows else None)
 
 
 def evening_text(n: int) -> str:
@@ -1061,7 +1060,7 @@ async def send_closing(user_id: int):
     await asyncio.sleep(1.5)
     await maybe_reveal_13th(user_id)
     await send_long(user_id, esc(C.CLOSING_AFTER))
-    await bot.send_message(user_id, esc(C.DREAM_LAST))
+    await bot.send_message(user_id, esc(C.DREAM_LAST), reply_markup=kb(dream_row(12)))
     if not all_done:
         await asyncio.sleep(1.5)
         await send_progress(user_id, C.PROGRESS_LEFT)
@@ -1745,7 +1744,7 @@ async def cb_dream(cb: CallbackQuery):
     await cb.answer()
     if not u or not u["paid_at"] or not 1 <= n <= 12 or has_sent(uid, f"L{n}"):
         return
-    set_user(uid, writing_night=None, collecting_wishes=0, dream_night=n)
+    set_user(uid, dream_night=n)
     await bot.send_message(uid, esc(C.DREAM_ASK.format(month_gen=C.MONTHS_GEN[n - 1])))
 
 
@@ -2145,6 +2144,20 @@ async def on_message(message: Message):
                 set_user(uid, collecting_wishes=0)
                 await send_jar_full(uid)
             return
+
+    if u["dream_night"] and not has_sent(uid, f"L{u['dream_night']}"):
+        n = u["dream_night"]
+        if not kind:
+            await message.answer("Такий формат не вдасться зберегти 🙈 Надішли текст, голосове, фото чи відео.")
+            return
+        db.execute(
+            "INSERT INTO notes (user_id, night, kind, text, file_id, created_at, dream) VALUES (?,?,?,?,?,?,1)",
+            (uid, n, kind, text, file_id, int(time.time())),
+        )
+        db.commit()
+        set_user(uid, dream_night=None)   # один сон — одне натискання, далі все йде в сьогоднішній лист
+        await message.answer(esc(C.DREAM_SAVED.format(month_gen=C.MONTHS_GEN[n - 1])))
+        return
 
     n = current_night(u)
     draw = get_draw(uid, n) if n else None
