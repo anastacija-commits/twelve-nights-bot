@@ -1709,7 +1709,7 @@ async def cb_seal(cb: CallbackQuery):
     rows.append([Btn(text="🌙 Мої ночі", callback_data="nights")])
     await bot.send_message(
         uid,
-        f"✉️ Лист запечатано. Він прийде до тебе {letter_day(n)} {LETTER_YEAR} разом із картиною цієї ночі.",
+        f"✉️ Лист запечатано. Він прийде до тебе {letter_day(n)} {LETTER_YEAR}.",
         reply_markup=kb(*rows),
     )
     letter_key = f"L{n}x"
