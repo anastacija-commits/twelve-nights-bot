@@ -289,6 +289,13 @@ def mark_sent(user_id: int, key: str):
     db.commit()
 
 
+NO_CARD = -1   # конверт запечатано без картини: учасниця її не брала
+
+
+def has_card(draw: sqlite3.Row | None) -> bool:
+    return bool(draw) and draw["card"] != NO_CARD
+
+
 def get_draw(user_id: int, n: int) -> sqlite3.Row | None:
     return db.execute("SELECT * FROM draws WHERE user_id=? AND night=?", (user_id, n)).fetchone()
 
@@ -571,7 +578,7 @@ def tz_kb() -> InlineKeyboardMarkup:
 
 
 def picture_row(uid: int, n: int) -> list[Btn]:
-    return [Btn(text="✓ Картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")]
+    return [Btn(text="✓ Картина дня" if has_card(get_draw(uid, n)) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")]
 
 
 def wish_row(uid: int, n: int) -> list[Btn]:
@@ -618,7 +625,7 @@ def dream_row(n: int) -> list[Btn]:
 
 def morning_kb(uid: int, n: int) -> InlineKeyboardMarkup:
     rows = [[Btn(text="📖 Налаштування на день", callback_data=f"arch:{n}")]]
-    rows.append([Btn(text="🖼 Моя картина дня" if get_draw(uid, n) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
+    rows.append([Btn(text="🖼 Моя картина дня" if has_card(get_draw(uid, n)) else "🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     if n >= 2:
         rows.append(dream_row(n - 1))
     return kb(*rows)
@@ -709,8 +716,8 @@ async def send_letter(user_id: int, n: int):
     notes = get_notes(user_id, n)
     day_notes = [x for x in notes if not x["dream"]]
     dreams = [x for x in notes if x["dream"]]
-    if not day_notes:
-        await bot.send_message(user_id, esc(C.LETTER_NO_NOTES))
+    if not day_notes and not dreams:
+        await bot.send_message(user_id, esc(C.LETTER_NO_NOTES if has_card(draw) else C.LETTER_EMPTY))
     for note in day_notes:
         await send_stored(user_id, note)
         await asyncio.sleep(0.05)
@@ -719,7 +726,8 @@ async def send_letter(user_id: int, n: int):
         for note in dreams:
             await send_stored(user_id, note)
             await asyncio.sleep(0.05)
-    await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Картина цього місяця"))
+    if has_card(draw):
+        await send_card(user_id, draw["card"], card_caption(draw["card"], C.CARD_LETTER, header="Картина цього місяця"))
 
 
 async def send_wish_reveal(user_id: int, n: int):
@@ -840,7 +848,8 @@ def build_portrait(user_id: int) -> str | None:
         parts.append(f"А ще {voices} голосових: твій голос теж чекатиме на тебе в листах.")
     seen: dict[int, list[int]] = {}
     for d in draws:
-        seen.setdefault(d["card"], []).append(d["night"])
+        if has_card(d):
+            seen.setdefault(d["card"], []).append(d["night"])
     for card, ns in seen.items():
         if len(ns) >= 2:
             months = " і ".join(C.MONTHS_DAT[k - 1] for k in ns[:2])
@@ -892,9 +901,8 @@ async def autoseal(user_id: int) -> bool:
         if (draw and draw["sealed_at"]) or not (draw or get_notes(user_id, n)):
             continue
         now = int(time.time())
-        if not draw:  # нотатки є, а картину не обрали — обираємо навмання
-            card_id = random.SystemRandom().randrange(len(C.CARDS))
-            db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (user_id, n, card_id, now))
+        if not draw:  # нотатки є, а картину не брали — запечатуємо без картини
+            db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (user_id, n, NO_CARD, now))
         db.execute("UPDATE draws SET sealed_at=? WHERE user_id=? AND night=?", (now, user_id, n))
         months.append(n)
     db.commit()
@@ -916,7 +924,7 @@ def collage_row() -> list[Btn]:
 async def cb_collage(cb: CallbackQuery):
     uid = cb.from_user.id
     draws = [(n, get_draw(uid, n)) for n in range(1, 13)]
-    draws = [(n, d) for n, d in draws if d]
+    draws = [(n, d) for n, d in draws if has_card(d)]
     if not is_paid(uid) or not draws:
         await cb.answer()
         return
@@ -955,7 +963,7 @@ async def cb_collage(cb: CallbackQuery):
 
 async def send_closing(user_id: int):
     draws = [(n, get_draw(user_id, n)) for n in range(1, 13)]
-    pictures = [(d["card"], f"{C.MONTHS_NOM[n - 1].capitalize()} · {card_signature(d['card'])}") for n, d in draws if d]
+    pictures = [(d["card"], f"{C.MONTHS_NOM[n - 1].capitalize()} · {card_signature(d['card'])}") for n, d in draws if has_card(d)]
     if pictures:
         await send_long(user_id, esc(C.CLOSING))
         for i in range(0, len(pictures), 6):
@@ -1519,7 +1527,7 @@ async def cb_nights(cb: CallbackQuery):
     if not rows:
         await bot.send_message(uid, esc(C.BEFORE_START), reply_markup=member_kb())
         return
-    if has_sent(uid, "closing") and any(get_draw(uid, n) for n in range(1, 13)):
+    if has_sent(uid, "closing") and any(has_card(get_draw(uid, n)) for n in range(1, 13)):
         rows.append(collage_row())
     await bot.send_message(
         uid, "Твої ночі 🌙\n🌙 день відкрито · ✉️ конверт запечатано", reply_markup=kb(*rows)
@@ -1577,6 +1585,9 @@ async def cb_draw(cb: CallbackQuery):
         await cb.answer(f"Ця ніч відкриється о {MORNING_HOUR}:00 🌙", show_alert=True)
         return
     existing = get_draw(uid, n)
+    if existing and not has_card(existing):
+        await cb.answer("Цей конверт запечатано без картини ✉️", show_alert=True)
+        return
     if existing:
         await cb.answer()
         await send_card(uid, existing["card"], card_caption(existing["card"]))
@@ -1684,7 +1695,7 @@ async def send_seal_check(uid: int, n: int):
     lines = [
         f"✉️ <b>Перш ніж запечатати лист на {C.MONTHS_NOM[n - 1]}</b>, поглянь, чи все на місці:",
         "",
-        f"{ok} Картина дня",
+        f"{ok} Картина дня" if has_card(get_draw(uid, n)) else f"{no} Картина дня: не обрана, і це теж можна",
         f"{ok if words else no} Нотатки дня" + (f" ({words})" if words else ": ще порожньо"),
         f"{ok if media else no} Фото" + (f" ({media})" if media else ": поки немає"),
         f"{ok if wish else no} Бажання з банки" + (": відпущено" if wish else ": ще в банці"),
@@ -1694,6 +1705,8 @@ async def send_seal_check(uid: int, n: int):
     rows = []
     if not wish:
         rows.append([Btn(text="🫙 Банка бажань", callback_data=f"wish:{n}")])
+    if not get_draw(uid, n):
+        rows.append([Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")])
     rows.append([Btn(text="✍️ Додати нотатки чи фото", callback_data=f"write:{n}")])
     rows.append([Btn(text="✉️ Усе є, запечатати", callback_data=f"seal!:{n}")])
     await bot.send_message(uid, "\n".join(lines), reply_markup=kb(*rows))
@@ -1709,10 +1722,7 @@ async def cb_seal(cb: CallbackQuery):
         await cb.answer()
         return
     draw = get_draw(uid, n)
-    if not draw:
-        await cb.answer("Спершу отримай картину дня 🖼 Вона ляже в лист разом із нотатками", show_alert=True)
-        return
-    if draw["sealed_at"]:
+    if draw and draw["sealed_at"]:
         await cb.answer(f"Лист уже запечатано. Він прийде {letter_day(n)} ✉️", show_alert=True)
         return
     if not catch_up_allowed(u):
@@ -1722,7 +1732,10 @@ async def cb_seal(cb: CallbackQuery):
         await cb.answer()
         await send_seal_check(uid, n)
         return
-    db.execute("UPDATE draws SET sealed_at=? WHERE user_id=? AND night=?", (int(time.time()), uid, n))
+    now = int(time.time())
+    if not draw:  # запечатує без картини
+        db.execute("INSERT OR IGNORE INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (uid, n, NO_CARD, now))
+    db.execute("UPDATE draws SET sealed_at=? WHERE user_id=? AND night=?", (now, uid, n))
     db.commit()
     if u["writing_night"] == n:
         set_user(uid, writing_night=None)
