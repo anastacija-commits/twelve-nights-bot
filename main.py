@@ -1337,6 +1337,12 @@ async def cb_jar(cb: CallbackQuery):
     in_jar = total - drawn
     text = f"🫙 <b>Банка бажань</b>\n\nУсього бажань: {total} з {WISHES_TOTAL}\nУ банці: {in_jar}\nУ конвертах місяців: {drawn}"
     rows = []
+    # Ночі, які вже настали, а бажання для них ще не відпущене: кнопки просто тут, без пошуку по меню
+    waiting = [n for n in range(1, 13) if morning_open(u, n) and not wish_for_night(uid, n)]
+    if waiting and in_jar and catch_up_allowed(u):
+        text += "\n\n✨ Чекають на своє бажання: " + ", ".join(C.MONTHS_NOM[n - 1] for n in waiting) + "."
+        for n in waiting[:3]:
+            rows.append([Btn(text=f"✨ Відпустити бажання {C.MONTHS_GEN[n - 1]}", callback_data=f"wish:{n}")])
     if total < WISHES_TOTAL:
         rows.append([Btn(text="➕ Додати бажання", callback_data="jar_add")])
     if total and not drawn:
