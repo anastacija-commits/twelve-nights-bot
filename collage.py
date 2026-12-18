@@ -128,3 +128,68 @@ def build(pictures: list[tuple[str, bytes]], title: str, footer: str) -> bytes:
     out = BytesIO()
     im.save(out, "JPEG", quality=94, subsampling=0)
     return out.getvalue()
+
+
+# ---------------------------------------------------------------- тринадцяте бажання
+
+@lru_cache
+def _text_font(size: int) -> ImageFont.FreeTypeFont:
+    """Шрифт для слів учасниці: у Jost немає українських є, ґ, і, ї, тому тут Inter Display Light."""
+    return ImageFont.truetype(str(ROOT / "fonts" / "InterDisplay-Light.otf"), size)
+
+
+def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
+    lines = []
+    for para in text.split("\n"):
+        words, line = para.split(), ""
+        for word in words:
+            test = f"{line} {word}".strip()
+            if draw.textlength(test, font=font) <= width or not line:
+                line = test
+            else:
+                lines.append(line)
+                line = word
+        lines.append(line)
+    return [l for l in lines if l] or [""]
+
+
+BOX = (MARGIN + 20, 650, W - MARGIN - 20, 1480)   # рамка для бажання, у безпечній зоні сторіс
+
+
+def build_wish(text: str | None, photo: bytes | None, kicker: str, title: str, footer: str) -> bytes:
+    """Сторіс 1080×1920: тринадцяте бажання словами або фото в рамці від руки. Повертає JPEG."""
+    im = _asset("collage_bg.jpg", "RGB").copy()
+    x0, y0, x1, y1 = BOX
+    if photo:
+        pad = 26
+        px0, py0, px1, py1 = x0 + pad, y0 + pad, x1 - pad, y1 - pad
+        under = im.crop((px0, py0, px1, py1))
+        im.paste(_painted(photo, px1 - px0, py1 - py0, 13, under), (px0, py0))
+
+    scale = 2
+    pencil = Image.new("L", (W * scale, H * scale), 0)
+    _pencil_frame(ImageDraw.Draw(pencil), BOX, random.Random(13), scale)
+    grain = _asset("collage_grain.jpg", "L").point([max(70, min(255, 330 - v)) for v in range(256)])
+    pencil = ImageChops.multiply(pencil.resize((W, H), Image.LANCZOS), grain)
+    im.paste(Image.new("RGB", (W, H), GRAPHITE), (0, 0), pencil)
+
+    draw = ImageDraw.Draw(im)
+    draw.text((MARGIN - 2, 470), kicker.translate(HOMOGLYPHS), font=_font(33), fill=INK, anchor="ls")
+    draw.text((MARGIN - 4, 580), title.translate(HOMOGLYPHS), font=_font(96), fill=INK, anchor="ls")
+
+    if text:
+        inner = (x1 - x0) - 2 * 70
+        for size in range(76, 33, -2):
+            font = _text_font(size)
+            lines = _wrap(draw, f"«{text.strip()}»", font, inner)
+            step = round(size * 1.38)
+            if len(lines) * step <= (y1 - y0) - 2 * 70:
+                break
+        top = (y0 + y1) / 2 - (len(lines) - 1) * step / 2
+        for i, line in enumerate(lines):
+            draw.text(((x0 + x1) / 2, top + i * step), line, font=font, fill=INK, anchor="mm")
+
+    draw.text((MARGIN, FOOTER_Y), footer.translate(HOMOGLYPHS), font=_font(33), fill=INK, anchor="ls")
+    out = BytesIO()
+    im.save(out, "JPEG", quality=94, subsampling=0)
+    return out.getvalue()

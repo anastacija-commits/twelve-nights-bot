@@ -744,6 +744,32 @@ async def maybe_reveal_13th(user_id: int):
     mark_sent(user_id, "W13")
     await bot.send_message(user_id, esc(C.WISH_13))
     for wish in left:
+        await send_wish_card(user_id, wish)
+
+
+async def send_wish_card(user_id: int, wish: sqlite3.Row):
+    """13-те бажання на фірмовій листівці 1080×1920 для сторіс. Якщо щось не вийде, бажання однаково дійде."""
+    try:
+        text, photo = None, None
+        if wish["kind"] == "photo":
+            buf = await bot.download(wish["file_id"])
+            photo = buf.read()
+        elif wish["kind"] == "text":
+            text = wish["text"]
+        else:
+            text = C.WISH_13_VOICE
+        data = await asyncio.to_thread(
+            collage.build_wish, text, photo, C.WISH_CARD_KICKER, C.WISH_CARD_TITLE, C.COLLAGE_FOOTER
+        )
+        await bot.send_photo(user_id, BufferedInputFile(data, filename="13-bazhannia.jpg"))
+        await bot.send_document(user_id, BufferedInputFile(data, filename="13-bazhannia.jpg"),
+                                caption=esc(C.WISH_CARD_FILE), disable_content_type_detection=True)
+        if wish["kind"] not in ("text", "photo"):
+            await send_stored(user_id, wish)
+    except TelegramForbiddenError:
+        raise
+    except Exception:
+        log.exception("Листівка 13-го бажання для %s", user_id)
         await send_stored(user_id, wish)
 
 
