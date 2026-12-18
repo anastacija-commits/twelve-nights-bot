@@ -598,8 +598,8 @@ def menu_kb() -> InlineKeyboardMarkup:
 def morning_text(n: int) -> str:
     night = C.NIGHTS[n - 1]
     return (
-        f"☀️ <b>Ранок {n}-ї ночі · {esc(night['title'])}</b>\n"
-        f"<i>Ніч з {night_label(n)} · дзеркало {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}</i>\n\n"
+        f"☀️ <b>{n}-й день · {esc(night['title'])}</b>\n"
+        f"<i>{night_date(n).day} {C.MONTHS_GEN[night_date(n).month - 1]} · дзеркало {C.MONTHS_GEN[n - 1]} {LETTER_YEAR}</i>\n\n"
         f"{esc(night['morning_text'])}\n\n"
         f"<b>Питання дня:</b>\n{esc(night['day_question'])}"
     )
