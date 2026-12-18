@@ -1355,21 +1355,29 @@ async def cb_wish(cb: CallbackQuery):
             uid, esc(C.WISHES_EMPTY), reply_markup=kb([Btn(text="➕ Покласти бажання в банку", callback_data="jar_add")])
         )
         return
+    element, line, button = C.WISH_NIGHTS[n - 1]
     if not cb.data.startswith("wish:go:"):
         await cb.answer()
-        invite = C.WISH_INVITE.format(month_gen=C.MONTHS_GEN[n - 1])
-        await bot.send_message(uid, esc(invite), reply_markup=kb([Btn(text="🫙 Опустити руку в банку", callback_data=f"wish:go:{n}")]))
+        await bot.send_message(
+            uid, esc(C.WISH_NIGHT_INTRO.format(text=line)),
+            reply_markup=kb([Btn(text=button, callback_data=f"wish:go:{n}")]),
+        )
         return
     wish = random.SystemRandom().choice(jar)
     cur = db.execute(
-        "UPDATE wishes SET night=?, drawn_at=? WHERE id=? AND night IS NULL", (n, int(time.time()), wish["id"])
+        "UPDATE wishes SET night=?, drawn_at=?, element=? WHERE id=? AND night IS NULL",
+        (n, int(time.time()), element, wish["id"]),
     )
     db.commit()
     if cur.rowcount != 1 or wish_for_night(uid, n)["id"] != wish["id"]:
         await cb.answer()
         return
     await cb.answer()
-    await send_release_question(uid, n)
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    await play_release(uid, n)
     # Якщо день розкриття вже минув (наздоганяння), відкриваємо конверт одразу
     if SHOW_WISH_REVEAL and has_sent(uid, f"W{n}") and not has_sent(uid, f"W{n}x"):
         mark_sent(uid, f"W{n}x")
@@ -1432,13 +1440,21 @@ async def cb_burn(cb: CallbackQuery):
     if has_sent(uid, f"burn{n}"):
         await cb.answer("Це бажання вже летить ✨")
         return
-    mark_sent(uid, f"burn{n}")
     await cb.answer()
-    key = wish["element"]
     try:
         await cb.message.edit_reply_markup(reply_markup=None)
     except Exception:
         pass
+    await play_release(uid, n)
+
+
+async def play_release(uid: int, n: int):
+    """Маленька анімація відпускання бажання і фінальні слова стихії."""
+    wish = wish_for_night(uid, n)
+    if not wish or not wish["element"] or has_sent(uid, f"burn{n}"):
+        return
+    mark_sent(uid, f"burn{n}")
+    key = wish["element"]
     frames = C.RITUAL_FRAMES[key]
     msg = await bot.send_message(uid, frames[0])
     for frame in frames[1:]:
