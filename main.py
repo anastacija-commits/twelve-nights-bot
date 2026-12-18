@@ -916,6 +916,29 @@ async def autoseal(user_id: int) -> bool:
     return True
 
 
+async def release_leftover_wishes(user_id: int):
+    """1 лютого: бажання, які так і не дісталися своїм ночам, відпускаємо тихо, щоб тринадцяте таки прийшло."""
+    if has_sent(user_id, "W13") or wishes_total(user_id) < WISHES_TOTAL:
+        return
+    rnd = random.SystemRandom()
+    released = 0
+    for n in range(1, 13):
+        jar = wishes_in_jar(user_id)
+        if len(jar) <= 1:
+            break
+        if wish_for_night(user_id, n):
+            continue
+        wish = rnd.choice(jar)
+        db.execute("UPDATE wishes SET night=?, drawn_at=?, element=? WHERE id=?",
+                   (n, int(time.time()), C.WISH_NIGHTS[n - 1][0], wish["id"]))
+        mark_sent(user_id, f"burn{n}")
+        released += 1
+    db.commit()
+    if released:
+        await bot.send_message(user_id, esc(C.WISHES_RELEASED_QUIETLY))
+    await maybe_reveal_13th(user_id)
+
+
 def collage_row() -> list[Btn]:
     return [Btn(text=C.COLLAGE_BUTTON, callback_data="collage")]
 
@@ -1074,6 +1097,7 @@ async def run_event(user_id: int, key: str):
         await send_wishlist(user_id)
     elif key == "autoseal":
         await autoseal(user_id)
+        await release_leftover_wishes(user_id)
     elif key[0] == "m":
         await send_morning(user_id, int(key[1:]))
     elif key[0] == "e":
