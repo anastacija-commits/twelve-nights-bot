@@ -14,7 +14,7 @@
 Розклад гри (за часом учасниці):
   24.12 19:00          пролог + банка бажань (13 бажань)
   25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
-  25.12–5.01 19:00     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
+  25.12–5.01 20:45     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
   6.01 10:00           завершення: карти року, 13-те бажання, підсумок
   7.01 10:00           лист січня
   29.01 12:00          нагадування тим, у кого лишилися незавершені ночі
@@ -91,6 +91,7 @@ GAME_START = date(2026, 12, 25)      # ніч 1: з 25 на 26 грудня
 LETTER_YEAR = 2027
 WISHES_TOTAL = 13
 MORNING_HOUR, EVENING_HOUR, LETTER_HOUR, WISH_HOUR = 9, 19, 10, 19
+NIGHT_EVENING = (20, 45)   # вечірнє нагадування 25.12–5.01
 NOTES_DEADLINE = datetime(2027, 1, 31, 23, 59)   # до коли можна наздогнати ночі
 DEFAULT_OFFSET = 120                 # Київ, UTC+2
 STALE = timedelta(hours=20)          # пропущені ранки/вечори старші за це не надсилаємо (є в меню)
@@ -101,8 +102,8 @@ def night_date(n: int) -> date:
     return GAME_START + timedelta(days=n - 1)
 
 
-def at(d: date, hour: int) -> datetime:
-    return datetime(d.year, d.month, d.day, hour)
+def at(d: date, hour: int, minute: int = 0) -> datetime:
+    return datetime(d.year, d.month, d.day, hour, minute)
 
 
 def month_last_day(m: int) -> date:
@@ -133,7 +134,7 @@ def reveal_label(m: int) -> str:
 EVENTS: list[tuple[str, datetime]] = sorted(
     [("prologue", at(date(2026, 12, 24), EVENING_HOUR))]
     + [(f"m{n}", at(night_date(n), MORNING_HOUR)) for n in range(1, 13)]
-    + [(f"e{n}", at(night_date(n), EVENING_HOUR)) for n in range(1, 13)]
+    + [(f"e{n}", at(night_date(n), *NIGHT_EVENING)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
     + [("wishlist", at(date(LETTER_YEAR, 12, 21), EVENING_HOUR))]   # ніч зимового сонцестояння
     + [("nudge", at(date(2027, 1, 29), 12))]
@@ -311,7 +312,7 @@ def morning_open(u: sqlite3.Row, n: int) -> bool:
 
 
 def evening_open(u: sqlite3.Row, n: int) -> bool:
-    return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), EVENING_HOUR)
+    return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), *NIGHT_EVENING)
 
 
 def catch_up_allowed(u: sqlite3.Row) -> bool:
