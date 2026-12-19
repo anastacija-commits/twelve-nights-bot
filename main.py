@@ -1990,7 +1990,7 @@ async def cmd_send(message: Message):
     elif key == "autoseal":
         await release_leftover_wishes(message.from_user.id)
     elif key == "wishlist" and not (get_user(message.from_user.id)["wish_recall"] and wishes_total(message.from_user.id)):
-        await message.answer("Список не прийде: банка порожня або ти не обирала нагадування.")
+        await message.answer("Список не прийде: банка порожня або нагадування не обрано.")
     elif key == "nudge" and not progress(message.from_user.id)[2]:
         await message.answer("Нагадування не потрібне: усі бажання відпущено.")
     else:
