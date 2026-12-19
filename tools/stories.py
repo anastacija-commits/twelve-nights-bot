@@ -107,7 +107,20 @@ def ad(path):
     A.save(path)
 
 
+def gift(path):
+    """Сторіс-подарунок: дві зорі, з'єднані золотою ниткою через усе небо (близькі на відстані), унизу конверт."""
+    A = Art(1080, 1920, 107)
+    A.text(96, 300, '12 чарівних ночей', 40, 300)
+    stars(A, [(190, 1130, 44), (890, 1010, 44)], link=True,
+          dots=[(330, 1090, 3), (470, 1070, 2.8), (610, 1050, 3), (750, 1030, 2.8)])
+    sky(A, 80, 1000, 380, 980, 7, rs=(8, 18))
+    envelope(A, 540, 1460, 420, 270, -6, col='clay')
+    stars(A, [(300, 1330, 14), (790, 1300, 12)], dots=[(860, 1400, 2.6), (240, 1520, 2.6)])
+    A.line([(140, 1660), (940, 1660)], wd=1.4, dark=165, over=8)
+    A.save(path)
+
+
 if __name__ == '__main__':
-    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad']
+    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift']
     for w in which:
         globals()[w](f'/tmp/story-{w}.jpg')
