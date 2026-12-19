@@ -25,6 +25,7 @@
 """
 
 import asyncio
+import secrets
 import calendar
 import html
 import logging
@@ -241,6 +242,8 @@ if "collecting_wishes" not in _user_cols:
     db.execute("ALTER TABLE users ADD COLUMN collecting_wishes INTEGER NOT NULL DEFAULT 0")
 if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажання 21.12.2027, 0 — лишити таємницею, NULL — ще не обрала
     db.execute("ALTER TABLE users ADD COLUMN wish_recall INTEGER")
+db.execute("""CREATE TABLE IF NOT EXISTS gifts (
+    code TEXT PRIMARY KEY, note TEXT, created_at INTEGER, used_by INTEGER, used_at INTEGER)""")
 if "dream_night" not in _user_cols:  # ніч, до листа якої зараз дописуємо сон
     db.execute("ALTER TABLE users ADD COLUMN dream_night INTEGER")
 if "dream" not in {r[1] for r in db.execute("PRAGMA table_info(notes)")}:
@@ -1328,10 +1331,85 @@ def start_polling(invoice_id: str, created_at: int):
 async def cmd_start(message: Message):
     uid = message.from_user.id
     ensure_user(uid)
+    arg = (message.text or "").split(maxsplit=1)[1:] 
+    if arg and arg[0].startswith("gift_"):
+        await redeem_gift(message, arg[0][5:])
+        return
     if is_paid(uid):
         await message.answer("Ти в грі 🌙", reply_markup=member_kb())
     else:
         await send_picture(uid, "welcome", C.ABOUT, reply_markup=guest_kb())
+
+
+async def redeem_gift(message: Message, code: str):
+    """Подарункове посилання: одноразове, відкриває гру й вітає особливими словами."""
+    uid = message.from_user.id
+    gift = db.execute("SELECT * FROM gifts WHERE code=?", (code,)).fetchone()
+    if not gift:
+        await message.answer(esc(C.GIFT_UNKNOWN))
+        await send_picture(uid, "welcome", C.ABOUT, reply_markup=guest_kb())
+        return
+    if gift["used_by"] and gift["used_by"] != uid:
+        await message.answer(esc(C.GIFT_USED))
+        if not is_paid(uid):
+            await send_picture(uid, "welcome", C.ABOUT, reply_markup=guest_kb())
+        return
+    if is_paid(uid) and not gift["used_by"]:
+        await message.answer("Ти вже в грі 🌙 Цей подарунок можна передати комусь іншому.", reply_markup=member_kb())
+        return
+    if gift["used_by"] == uid:
+        await message.answer("Ти в грі 🌙", reply_markup=member_kb())
+        return
+    db.execute("UPDATE gifts SET used_by=?, used_at=? WHERE code=? AND used_by IS NULL", (uid, int(time.time()), code))
+    db.commit()
+    await send_picture(uid, "welcome", esc(gift["note"] or C.GIFT_WELCOME))
+    await asyncio.sleep(1.5)
+    await notify_admin(f"🎁 Подарунок активовано\n{await user_label(uid)}")
+    await grant_access(uid)
+
+
+@dp.message(Command("gift"))
+async def cmd_gift(message: Message):
+    """/gift — одне посилання; /gift 5 — п'ять; /gift 1 Текст — посилання з власним привітанням."""
+    if not is_admin(message):
+        return
+    parts = (message.text or "").split(maxsplit=2)
+    count, note = 1, None
+    if len(parts) >= 2 and parts[1].isdigit():
+        count = max(1, min(30, int(parts[1])))
+        note = parts[2].strip() if len(parts) > 2 else None
+    elif len(parts) >= 2:
+        note = (message.text or "").split(maxsplit=1)[1].strip()
+    links = []
+    for _ in range(count):
+        code = secrets.token_urlsafe(6).replace("-", "x").replace("_", "y")
+        db.execute("INSERT INTO gifts (code, note, created_at) VALUES (?,?,?)", (code, note, int(time.time())))
+        links.append(f"https://t.me/{bot_username}?start=gift_{code}")
+    db.commit()
+    head = "🎁 Подарункові посилання. Кожне спрацює для однієї людини:" if count > 1 else "🎁 Подарункове посилання для однієї людини:"
+    tail = "\n\nПривітання: власне ✍️" if note else "\n\nПривітання: стандартне подарункове (/gift_text, щоб подивитися)"
+    await message.answer(head + "\n\n" + "\n".join(links) + tail, disable_web_page_preview=True)
+
+
+@dp.message(Command("gift_text"))
+async def cmd_gift_text(message: Message):
+    if is_admin(message):
+        await message.answer(esc(C.GIFT_WELCOME))
+
+
+@dp.message(Command("gifts"))
+async def cmd_gifts(message: Message):
+    if not is_admin(message):
+        return
+    rows = db.execute("SELECT * FROM gifts ORDER BY created_at DESC LIMIT 30").fetchall()
+    if not rows:
+        await message.answer("Подарунків ще немає. Створити: /gift")
+        return
+    lines = ["<b>Подарунки</b> (останні 30)"]
+    for g in rows:
+        who = await user_label(g["used_by"]) if g["used_by"] else "ще не активовано"
+        lines.append(f"<code>{g['code']}</code> · {who}")
+    await send_long(message.chat.id, "\n".join(lines))
 
 
 @dp.message(Command("myid"))
@@ -1852,7 +1930,10 @@ async def cmd_help(message: Message):
         "/people — хто в грі: часовий пояс, банка, скільки днів із записами (без змісту записів)\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
-        "/grant ID — видати доступ вручну (напр. подарунок); <code>/grant me</code> — собі\n"
+        "/grant ID — видати доступ вручну; <code>/grant me</code> — собі\n"
+        "/gift — подарункове посилання (одноразове, з особливим привітанням); <code>/gift 5</code> — п'ять посилань; "
+        "<code>/gift 1 Твій текст</code> — посилання з власним привітанням\n"
+        "/gifts — хто активував подарунки · /gift_text — стандартне привітання\n"
         "/broadcast текст — надіслати повідомлення всім учасницям\n\n"
         "<b>Тестування</b>\n"
         "/test — увімкнути/вимкнути тестовий режим для себе (розклад не діє, усе викликаєш сама)\n"
