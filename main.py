@@ -1849,16 +1849,17 @@ async def cmd_help(message: Message):
     await message.answer(
         "<b>Команди адміністратора</b>\n"
         "/stats — скільки учасниць і як проходять ночі\n"
+        "/people — хто в грі: часовий пояс, банка, скільки днів із записами (без змісту записів)\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
         "/grant ID — видати доступ вручну (напр. подарунок); <code>/grant me</code> — собі\n"
         "/broadcast текст — надіслати повідомлення всім учасницям\n\n"
         "<b>Тестування</b>\n"
-        "/test — увімкнути/вимкнути тестовий режим для себе (усі ночі відкриті, розклад не діє)\n"
-        "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3), "
-        "<code>e3</code> (вечір 3), <code>closing</code>, <code>nudge</code> (нагадування 29 січня), "
-        "<code>autoseal</code> (запечатати відкриті конверти), <code>wishlist</code> (усі бажання 21 грудня), <code>L3</code> (лист 3-ї ночі), "
-        "<code>W3</code> (конверт бажання 3-ї ночі)\n"
+        "/test — увімкнути/вимкнути тестовий режим для себе (розклад не діє, усе викликаєш сама)\n"
+        "/send ключ — надіслати собі подію: <code>prologue</code>, <code>m3</code> (ранок 3-го дня), "
+        "<code>e3</code> (вечір 3-го дня), <code>closing</code> (фінал 6 січня), <code>nudge</code> (нагадування 29 січня), "
+        "<code>autoseal</code> (1 лютого: тихо відпустити бажання, що лишились), <code>wishlist</code> (усі бажання 21 грудня 2027), "
+        "<code>L3</code> (лист 3-го дня)\n"
         "/reset_me — стерти свої картини, нотатки, бажання й розсилки\n"
         "/check_cards — перевірити, що всі картини колоди доступні\n"
         "/myid — твій Telegram ID"
@@ -1871,15 +1872,42 @@ async def cmd_stats(message: Message):
         return
     paid = db.execute("SELECT COUNT(*) FROM users WHERE paid_at IS NOT NULL").fetchone()[0]
     blocked = db.execute("SELECT COUNT(*) FROM users WHERE paid_at IS NOT NULL AND blocked=1").fetchone()[0]
-    jars = db.execute("SELECT COUNT(DISTINCT user_id) FROM wishes").fetchone()[0]
-    lines = [f"<b>Учасниць:</b> {paid} (заблокували бота: {blocked})", f"Наповнили банку бажань: {jars}",
-             "", "Ніч · карт · бажань · листів"]
+    jars = db.execute(
+        f"SELECT COUNT(*) FROM (SELECT user_id FROM wishes GROUP BY user_id HAVING COUNT(*) >= {WISHES_TOTAL})"
+    ).fetchone()[0]
+    started = db.execute("SELECT COUNT(DISTINCT user_id) FROM wishes").fetchone()[0]
+    lines = [f"<b>Учасниць:</b> {paid} (заблокували бота: {blocked})",
+             f"Банка повна: {jars} · почали наповнювати: {started}",
+             "", "День · картин · з нотатками · снів · бажань відпущено"]
     for n in range(1, 13):
-        drawn = db.execute("SELECT COUNT(*) FROM draws WHERE night=?", (n,)).fetchone()[0]
+        pics = db.execute("SELECT COUNT(*) FROM draws WHERE night=? AND card != ?", (n, NO_CARD)).fetchone()[0]
+        wrote = db.execute("SELECT COUNT(DISTINCT user_id) FROM notes WHERE night=? AND dream=0", (n,)).fetchone()[0]
+        dreams = db.execute("SELECT COUNT(DISTINCT user_id) FROM notes WHERE night=? AND dream=1", (n,)).fetchone()[0]
         wishes = db.execute("SELECT COUNT(*) FROM wishes WHERE night=?", (n,)).fetchone()[0]
-        sealed = db.execute("SELECT COUNT(*) FROM draws WHERE night=? AND sealed_at IS NOT NULL", (n,)).fetchone()[0]
-        lines.append(f"{n} · {drawn} · {wishes} · {sealed}")
+        lines.append(f"{n} · {pics} · {wrote} · {dreams} · {wishes}")
     await message.answer("\n".join(lines))
+
+
+@dp.message(Command("people"))
+async def cmd_people(message: Message):
+    """Хто в грі і як іде: лише лічильники, без змісту записів (записи приватні)."""
+    if not is_admin(message):
+        return
+    rows = db.execute("SELECT * FROM users WHERE paid_at IS NOT NULL ORDER BY paid_at").fetchall()
+    if not rows:
+        await message.answer("Поки що нікого немає.")
+        return
+    lines = ["<b>Учасники</b> (банка · відпущено бажань · днів із записами · картин)"]
+    for u in rows:
+        uid = u["user_id"]
+        total = wishes_total(uid)
+        released = db.execute("SELECT COUNT(*) FROM wishes WHERE user_id=? AND night IS NOT NULL", (uid,)).fetchone()[0]
+        days = db.execute("SELECT COUNT(DISTINCT night) FROM notes WHERE user_id=?", (uid,)).fetchone()[0]
+        pics = db.execute("SELECT COUNT(*) FROM draws WHERE user_id=? AND card != ?", (uid, NO_CARD)).fetchone()[0]
+        tz = "—" if u["tz_offset"] is None else f"UTC{u['tz_offset'] // 60:+d}"
+        flags = (" · 🚫 заблокував бота" if u["blocked"] else "") + (" · 🧪 тест" if u["test_mode"] else "")
+        lines.append(f"{await user_label(uid)} · {tz}\n   🫙 {total}/13 · ✨ {released} · ✍️ {days} · 🖼 {pics}{flags}")
+    await send_long(message.chat.id, "\n".join(lines))
 
 
 @dp.message(Command("orders"))
