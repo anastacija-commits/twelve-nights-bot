@@ -120,7 +120,33 @@ def gift(path):
     A.save(path)
 
 
+def solstice(path, title=True):
+    """Зимове сонцестояння: найдовша ніч, а на обрії вже народжується золоте сонце. Текст світлий, у небі."""
+    C['light'] = (238, 232, 218)
+    A = Art(1080, 1920, 108); cx, hz = 540, 1530
+    m = 1 - smooth(-1, 1, A.yy - hz + A.wob(2)); glow = np.exp(-(np.hypot(A.xx - cx, A.yy - hz) / 430) ** 2)
+    A.wash(m, 'indigo', 1.45, var=.45, rim=0, flow=520, grad=1 - .72 * glow); A.wash(m * glow, 'clay', .75, var=.4, rim=0)
+    A.hatch(m * (1 - glow), 58, 15, wd=1.1, dark=80); A.flush()
+    # шлях сонця над обрієм: низька зимова дуга і дві вищі, до яких воно ще підніметься
+    for r, v in ((330, 150), (430, 110), (530, 80)): A.arc(cx, hz, r, 180, 360, wd=1.3, dark=v)
+    for k in range(13):
+        a = math.radians(180 + 15 * k); L = 285 if k % 2 == 0 else 258
+        A.line([(cx + 215 * math.cos(a), hz + 215 * math.sin(a)), (cx + L * math.cos(a), hz + L * math.sin(a))], wd=2.2, dark=215)
+    A.flush('light')
+    A.leaf(A.circle(cx, hz, 180) * m, flake=.2)
+    mountain(A, -120, 420, 130, 1420, hz, k=.7, gap=10); mountain(A, 690, 1210, 960, 1390, hz, col='graphite', k=.6, ang=118, gap=10)
+    A.line([(20, hz), (1060, hz)], wd=1.5, dark=170, over=8); A.flush()
+    sky(A, 70, 1010, 120, 300, 6, rs=(12, 28)); sky(A, 60, 1020, 860, 960, 5, rs=(10, 22))
+    if title:
+        A.text(92, 420, 'зимове', 104, 260, col='light'); A.text(92, 530, 'сонцестояння', 104, 260, col='light')
+    A.save(path)
+
+
+def solstice_clean(path):
+    solstice(path, title=False)
+
+
 if __name__ == '__main__':
-    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift']
+    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean']
     for w in which:
         globals()[w](f'/tmp/story-{w}.jpg')
