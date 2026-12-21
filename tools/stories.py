@@ -155,7 +155,39 @@ def solstice_clean(path):
     solstice(path, title=False)
 
 
+def solstice_jar(path):
+    """Пара до сонцестояння: та сама ніч і вода, а замість сонця світиться відкрита банка бажань; записки летять до зірок."""
+    C['light'] = (238, 232, 218)
+    A = Art(1080, 1920, 109); cx, hz, jw, jh = 540, 1530, 270, 400
+    m = 1 - smooth(-1, 1, A.yy - hz + A.wob(2)); glow = np.exp(-(np.hypot(A.xx - cx, A.yy - hz + 150) / 430) ** 2)
+    A.wash(m, 'indigo', 1.45, var=.45, rim=0, flow=520, grad=1 - .72 * glow); A.wash(m * glow, 'clay', .75, var=.4, rim=0)
+    A.hatch(m * (1 - glow), 58, 15, wd=1.1, dark=80); A.flush()
+    g = 1 - m; A.wash(g, 'indigo', 1.75, var=.4, rim=0, flow=420, grad=1 - .45 * glow); A.wash(g, 'graphite', .28, var=.4, rim=0)
+    A.wash(g * glow, 'clay', .6, var=.4, rim=0)
+    for r, v in ((330, 150), (430, 110), (530, 80)): A.arc(cx, hz, r, 180, 360, wd=1.3, dark=v)
+    A.flush('light')
+    mountain(A, -120, 420, 130, 1420, hz, k=.7, gap=10); mountain(A, 690, 1210, 960, 1390, hz, col='graphite', k=.6, ang=118, gap=10)
+    A.line([(20, hz), (1060, hz)], wd=1.5, dark=170, over=8); A.flush()
+    def paper(mask, k=1.):   # світла основа, щоб акварель на темному тлі лишалася прозорою
+        w = (mask * k)[..., None]; A.img = A.img * (1 - w) + A.paper * np.array([1., .965, .88]) * w
+    nk, sh, top, e = jw * .36, hz - jh * .74, hz - jh * .97, jw * .07
+    paper(A.poly([(cx - jw/2, hz - e), (cx - jw/2, sh), (cx - nk, hz - jh * .9), (cx - nk, top), (cx + nk, top), (cx + nk, hz - jh * .9),
+                  (cx + jw/2, sh), (cx + jw/2, hz - e), (cx + jw/2 - e, hz), (cx - jw/2 + e, hz)]), .92)
+    jar(A, cx, hz, jw, jh, notes=10, lid=False, dims=False); A.flush()
+    fly = [(556, 1075, 64, 18, 'clay', 0), (470, 985, 58, -24, 'ice', 0), (610, 900, 54, 30, 'clay', 1), (505, 800, 46, -14, 'ice', 0), (640, 715, 40, 22, 'clay', 0), (560, 625, 32, -28, 'ice', 1)]
+    for x, y, w, d, c, au in fly:
+        paper(A.poly(rot([(-w/2, -w*.34), (w/2, -w*.34), (w/2, w*.34), (-w/2, w*.34)], x, y, d)), .95); note(A, x, y, w, w * .68, d, c, .6, gold=bool(au))
+    ref = np.zeros((A.h, A.w))
+    for k in range(13):
+        y = hz + 22 + k * 23 + A.r.uniform(-4, 4); w = 135 * (1 - k / 15) * A.r.uniform(.6, 1); x = cx + A.r.uniform(-22, 22)
+        ref = np.maximum(ref, A.strokemask([(x - w, y), (x - w * .3, y + 1.5), (x + w * .4, y - 1), (x + w, y)], 7 - k * .3))
+    A.leaf(ref, flake=.12, k=.85)
+    stars(A, [(700, 545, 26), (480, 470, 18), (820, 420, 14)], dots=[(610, 520, 3), (740, 640, 3), (420, 720, 3), (690, 830, 3), (420, 900, 3)])
+    sky(A, 70, 1010, 120, 330, 6, rs=(12, 28)); sky(A, 60, 330, 860, 1150, 3, rs=(10, 22)); sky(A, 780, 1020, 860, 1100, 3, rs=(10, 22))
+    A.save(path)
+
+
 if __name__ == '__main__':
-    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean']
+    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean', 'solstice_jar']
     for w in which:
         globals()[w](f'/tmp/story-{w}.jpg')
