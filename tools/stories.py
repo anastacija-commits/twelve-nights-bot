@@ -127,6 +127,9 @@ def solstice(path, title=True):
     m = 1 - smooth(-1, 1, A.yy - hz + A.wob(2)); glow = np.exp(-(np.hypot(A.xx - cx, A.yy - hz) / 430) ** 2)
     A.wash(m, 'indigo', 1.45, var=.45, rim=0, flow=520, grad=1 - .72 * glow); A.wash(m * glow, 'clay', .75, var=.4, rim=0)
     A.hatch(m * (1 - glow), 58, 15, wd=1.1, dark=80); A.flush()
+    # темна вода під обрієм, на весь низ екрана
+    g = 1 - m; A.wash(g, 'indigo', 1.75, var=.4, rim=0, flow=420, grad=1 - .45 * glow); A.wash(g, 'graphite', .28, var=.4, rim=0)
+    A.wash(g * glow, 'clay', .6, var=.4, rim=0)
     # шлях сонця над обрієм: низька зимова дуга і дві вищі, до яких воно ще підніметься
     for r, v in ((330, 150), (430, 110), (530, 80)): A.arc(cx, hz, r, 180, 360, wd=1.3, dark=v)
     for k in range(13):
@@ -136,6 +139,12 @@ def solstice(path, title=True):
     A.leaf(A.circle(cx, hz, 180) * m, flake=.2)
     mountain(A, -120, 420, 130, 1420, hz, k=.7, gap=10); mountain(A, 690, 1210, 960, 1390, hz, col='graphite', k=.6, ang=118, gap=10)
     A.line([(20, hz), (1060, hz)], wd=1.5, dark=170, over=8); A.flush()
+    # золота доріжка на воді
+    ref = np.zeros((A.h, A.w))
+    for k in range(13):
+        y = hz + 22 + k * 23 + A.r.uniform(-4, 4); w = 165 * (1 - k / 15) * A.r.uniform(.6, 1); x = cx + A.r.uniform(-22, 22)
+        ref = np.maximum(ref, A.strokemask([(x - w, y), (x - w * .3, y + 1.5), (x + w * .4, y - 1), (x + w, y)], 7 - k * .3))
+    A.leaf(ref, flake=.12, k=.85)
     sky(A, 70, 1010, 120, 300, 6, rs=(12, 28)); sky(A, 60, 1020, 860, 960, 5, rs=(10, 22))
     if title:
         A.text(92, 420, 'зимове', 104, 260, col='light'); A.text(92, 530, 'сонцестояння', 104, 260, col='light')
