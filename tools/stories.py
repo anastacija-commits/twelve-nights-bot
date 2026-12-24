@@ -187,7 +187,57 @@ def solstice_jar(path):
     A.save(path)
 
 
+def letters(path):
+    """Листи від себе цілий рік: дванадцять конвертів летять здалеку, печатка кожного — місяць своєї ночі. Верх вільний."""
+    import art
+    A = Art(1080, 1920, 110)
+    P = np.array([(905, 905), (770, 880), (610, 900), (440, 925), (280, 975), (190, 1075), (300, 1175), (480, 1210),
+                  (690, 1245), (880, 1330), (720, 1490), (330, 1540)], float)
+    W = [62, 72, 82, 94, 108, 122, 136, 152, 172, 196, 226, 330]
+    D = [14, -10, 9, -13, 12, -16, 10, -8, 13, -12, 9, -9]
+    # пунктир польоту крізь усі конверти
+    t = np.arange(12); q = np.linspace(0, 11, 160)
+    from scipy.interpolate import CubicSpline
+    c = CubicSpline(t, P); A.line(c(q), wd=1.2, dark=120, dash=(15, 11)); A.flush()
+    base = art.moons
+    for k in range(12):
+        (x, y), w, h = P[k], W[k], W[k] * .66
+        m = A.poly(rot([(-w/2, -h/2), (w/2, -h/2), (w/2, h/2), (-w/2, h/2)], x, y, D[k]))[..., None]
+        A.img = A.img * (1 - m) + A.paper * m       # папір під конвертом, щоб пунктир не просвічував
+        art.moons = lambda B, cx, cy, r, lit, _k=k, **kw: base(B, cx, cy, r, PH[11 - _k], **kw)
+        envelope(A, x, y, w, h, D[k], col='clay' if k % 3 else 'ice'); A.flush()
+    art.moons = base
+    stars(A, [(130, 880, 22), (1000, 1080, 20), (560, 1050, 14), (90, 1330, 18), (560, 1370, 13), (980, 1580, 20), (980, 230, 24), (900, 150, 12)],
+          dots=[(700, 1060, 3), (420, 1070, 2.8), (180, 1250, 3), (1010, 1210, 3), (620, 1640, 3), (840, 230, 3)])
+    goldfeather(A, 900, 1600, 90, 64)
+    A.save(path)
+
+
+def letters(path):
+    """Рік листів від себе: дванадцять конвертів летять стежкою здалеку, на печатках місяць росте від темного до повного."""
+    A = Art(1080, 1920, 110)
+    P = [(150, 905, 78, -8), (315, 868, 86, 6), (490, 878, 95, -5), (675, 905, 105, 8), (870, 965, 118, 14),
+         (925, 1115, 136, -7), (740, 1165, 150, 6), (535, 1150, 164, -6), (310, 1175, 180, 7),
+         (185, 1365, 208, -9), (470, 1440, 246, 5), (820, 1450, 300, -7)]
+    # стежка польоту, пунктиром між конвертами
+    t = np.arange(12); tt = np.linspace(0, 11, 260)
+    from scipy.interpolate import CubicSpline
+    fx, fy = CubicSpline(t, [p[0] for p in P]), CubicSpline(t, [p[1] for p in P]); run = []
+    for q in tt:
+        x, y = float(fx(q)), float(fy(q))
+        if all(np.hypot(x - a, (y - b) * 1.25) > w * .66 for a, b, w, _ in P): run.append((x, y))
+        else:
+            if len(run) > 2: A.line(run, wd=1.2, dark=130, dash=(10, 9))
+            run = []
+    cols = ['clay', 'ice', 'clay', 'clay', 'ice', 'clay']
+    for n, (x, y, w, d) in enumerate(P): envelope(A, x, y, w, w * .66, d, col=cols[n % 6], lit=PH[n])
+    stars(A, [(960, 850, 20), (90, 1060, 16), (1000, 1260, 16), (630, 1300, 14), (60, 1530, 13)], dots=[(400, 1020, 3), (800, 1040, 2.8), (620, 1010, 2.6), (330, 1290, 3), (1010, 700, 2.6)])
+    goldfeather(A, 620, 1585, 80, 24); A.feather(150, 1600, 70, 14, dark=180)
+    moons(A, 900, 260, 74, 1., n=3, gap=5); stars(A, [(780, 200, 16), (1010, 350, 12)], dots=[(740, 300, 2.6)])
+    A.save(path)
+
+
 if __name__ == '__main__':
-    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean', 'solstice_jar']
+    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean', 'solstice_jar', 'letters']
     for w in which:
         globals()[w](f'/tmp/story-{w}.jpg')

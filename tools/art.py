@@ -242,14 +242,14 @@ def jar(A,cx,base,w,h,notes=13,lid=True,dims=True):
         A.line([(X,top),(X,base)],wd=.9,dark=120)
         for y in (top,base): A.line([(X-9,y+6),(X+9,y-6)],wd=1.2,dark=160); A.line([(cx+w*.52,y),(X+14,y)],wd=.7,dark=85)
         A.line([(cx-w*.8,base),(cx+w*.86,base)],wd=1.2,dark=150,over=6)
-def envelope(A,cx,cy,w,h,deg,col='clay'):
+def envelope(A,cx,cy,w,h,deg,col='clay',lit=.5):
     R=lambda p:rot(p,cx,cy,deg); B=R([(-w/2,-h/2),(w/2,-h/2),(w/2,h/2),(-w/2,h/2)]); A.wash(A.poly(B),col,.5,var=.9,rim=.4,flow=w*.5)
     F=R([(-w/2,-h/2),(w/2,-h/2),(0,h*.12)]); A.wash(A.poly(F),'ice',.75,var=.8,rim=.4,flow=w*.4)
     for i in range(4): A.line([B[i],B[(i+1)%4]],wd=1.5,dark=180,over=9)
     A.line([F[0],F[2]],wd=1.3,dark=170,over=7); A.line([F[1],F[2]],wd=1.3,dark=170,over=7)
     for sx in (-1,1): A.line(R([(sx*w/2,h/2),(sx*w*.08,h*.06)]),wd=.9,dark=105)
     q=R([(-w*.47,-h*.44),(-w*.47,h*.44),(w*.47,h*.44),(w*.47,-h*.44)]); A.stitch(q,step=w*.034,ln=w*.019,wd=max(1.5,w*.004))
-    x,y=F[2]; moons(A,x,y,h*.19,.5,n=4,guides=False,gap=5)
+    x,y=F[2]; moons(A,x,y,h*.19,lit,n=4,guides=False,gap=5)
 def woman(A,x,yb,h,col,k,hatch=0):
     """постать у хустці: трапеція, коло, світле обличчя"""
     r=h*.088; hy=yb-h+r*1.5; W=h*.27
