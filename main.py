@@ -753,6 +753,9 @@ async def send_evening(user_id: int, n: int, with_parable: bool = True):
         if not wish_for_night(user_id, n) and wishes_in_jar(user_id):
             text += "\n\n" + C.WISH_NIGHT_INTRO.format(text=C.WISH_NIGHTS[n - 1][1])
             markup = kb([Btn(text=C.WISH_NIGHTS[n - 1][2], callback_data=f"wish:go:{n}")])
+        elif not wish_for_night(user_id, n) and wishes_total(user_id) < WISHES_TOTAL:
+            text += "\n\n" + C.JAR_EMPTY_EVENING
+            markup = kb([Btn(text="🫙 Наповнити банку", callback_data="jar_add")])
         await send_picture(user_id, f"night_{n}", esc(text), reply_markup=markup)
         return
     await bot.send_message(user_id, evening_text(n), reply_markup=evening_kb(user_id, n, with_notes=False))
@@ -1074,12 +1077,21 @@ async def send_prologue(user_id: int):
     await start_collecting(user_id)
 
 
+def waiting_nights(user_id: int) -> list[int]:
+    """Дні, що вже настали, а бажання для них ще не відпущене."""
+    u = get_user(user_id)
+    return [n for n in range(1, 13) if morning_open(u, n) and not wish_for_night(user_id, n)] if catch_up_allowed(u) else []
+
+
 async def send_jar_full(user_id: int):
     """Банку наповнено. Якщо учасниця ще не обирала, питаємо, чи нагадати про бажання на зимове сонцестояння."""
+    waiting = waiting_nights(user_id) if wishes_in_jar(user_id) else []
+    text = C.WISHES_FULL_LATE if get_user(user_id) and morning_open(get_user(user_id), 1) else C.WISHES_FULL
+    markup = kb(*[[Btn(text=f"✨ Відпустити бажання {C.MONTHS_GEN[n - 1]}", callback_data=f"wish:{n}")] for n in waiting[:3]]) if waiting else None
     if get_user(user_id)["wish_recall"] is not None:
-        await bot.send_message(user_id, esc(C.WISHES_FULL), reply_markup=member_kb())
+        await bot.send_message(user_id, esc(text), reply_markup=markup or member_kb())
         return
-    await bot.send_message(user_id, esc(C.WISHES_FULL))
+    await bot.send_message(user_id, esc(text), reply_markup=markup)
     await bot.send_message(user_id, esc(C.RECALL_ASK), reply_markup=kb(
         [Btn(text=C.RECALL_YES_BUTTON, callback_data="recall:1")],
         [Btn(text=C.RECALL_NO_BUTTON, callback_data="recall:0")],
@@ -1132,7 +1144,7 @@ async def start_collecting(user_id: int):
     if have >= WISHES_TOTAL:
         await send_jar_full(user_id)
         return
-    set_user(user_id, collecting_wishes=1)
+    set_user(user_id, collecting_wishes=int(time.time()))   # час останньої дії: див. filling_now
     if have == 0:
         await send_picture(user_id, "jar", f"{esc(C.WISHES_INTRO)}\n\n<b>Надішли перше бажання 👇</b>")
     else:
@@ -1189,6 +1201,11 @@ async def catch_up(user_id: int):
 
 # ---------------------------------------------------------------- розклад
 
+def filling_now(u: sqlite3.Row) -> bool:
+    """Людина саме записує бажання (остання дія менш ніж 10 хвилин тому)."""
+    return time.time() - (u["collecting_wishes"] or 0) < 600
+
+
 async def tick():
     users = db.execute("SELECT * FROM users WHERE paid_at IS NOT NULL AND blocked=0").fetchall()
     for u in users:
@@ -1207,6 +1224,8 @@ async def tick():
                 break
             if has_sent(uid, key):
                 continue
+            if key[0] == "e" and filling_now(get_user(uid)):
+                break  # вечірнє повідомлення прийде, щойно банку дозаповнять: інакше бажання стали б нотатками
             mark_sent(uid, key)
             if (key[0] in "me" or key == "prologue") and now - when > STALE:
                 continue
@@ -1510,6 +1529,19 @@ async def cb_jar_add(cb: CallbackQuery):
     await cb.answer()
     if is_paid(cb.from_user.id):
         await start_collecting(cb.from_user.id)
+
+
+@dp.callback_query(F.data == "tonote")
+async def cb_tonote(cb: CallbackQuery):
+    """Досить бажань на зараз: наступне повідомлення піде в лист дня."""
+    uid = cb.from_user.id
+    await cb.answer()
+    if not is_paid(uid):
+        return
+    set_user(uid, collecting_wishes=0)
+    n = current_night(get_user(uid))
+    if n:
+        await bot.send_message(uid, esc(C.TO_NOTE.format(month_nom=C.MONTHS_NOM[n - 1])))
 
 
 @dp.callback_query(F.data == "jar_reset")
@@ -2253,7 +2285,10 @@ async def on_message(message: Message):
             db.commit()
             have += 1
             if have < WISHES_TOTAL:
-                await message.answer(f"🫙 Бажання {have} з {WISHES_TOTAL} у банці. Надсилай наступне.")
+                set_user(uid, collecting_wishes=int(time.time()))
+                night = current_night(u)
+                markup = kb([Btn(text="✍️ Далі нотатка", callback_data="tonote")]) if night else None
+                await message.answer(f"🫙 Бажання {have} з {WISHES_TOTAL} у банці. Надсилай наступне.", reply_markup=markup)
             else:
                 set_user(uid, collecting_wishes=0)
                 await send_jar_full(uid)
