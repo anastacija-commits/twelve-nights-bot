@@ -1662,6 +1662,11 @@ async def play_release(uid: int, n: int):
         el = element_of(n)
         practice = el["practice"].format(month_gen=C.MONTHS_GEN[n - 1])
         text += f"\n\n{el['icon']} <b>{esc(el['name'])}</b>\n\n{esc(practice)}\n\n<i>{esc(C.ELEMENT_OUTRO)}</i>"
+    # з 2-го вечора: м'яко нагадуємо про нотатку, поки лист цього дня відкритий
+    if n >= 2 and current_night(get_user(uid)) == n:
+        wrote = any(not x["dream"] for x in get_notes(uid, n))
+        line = C.NOTE_ALREADY if wrote else C.NOTE_REMINDER
+        text += "\n\n" + esc(line.format(month_nom=C.MONTHS_NOM[n - 1], month_gen=C.MONTHS_GEN[n - 1]))
     await send_long(uid, text)
 
 
