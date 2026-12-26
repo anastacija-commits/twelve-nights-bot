@@ -1209,6 +1209,16 @@ async def catch_up(user_id: int):
 
 # ---------------------------------------------------------------- розклад
 
+send_tries: dict[tuple[int, str], int] = {}
+
+
+def requeue_interrupted():
+    """Бот перезапустили між позначкою і надсиланням: такі ранки й вечори надсилаємо знову."""
+    db.execute("DELETE FROM sent WHERE status IS NULL AND sent_at>? AND (key GLOB 'm[0-9]*' OR key GLOB 'e[0-9]*' OR key='prologue')",
+               (int(time.time()) - 180,))
+    db.commit()
+
+
 def filling_now(u: sqlite3.Row) -> bool:
     """Людина саме записує бажання (остання дія менш ніж 10 хвилин тому)."""
     return time.time() - (u["collecting_wishes"] or 0) < 600
@@ -1249,10 +1259,17 @@ async def tick():
             except Exception:
                 set_sent_status(uid, key, "fail")
                 log.exception("Подія %s для %s", key, uid)
+                # ранок, вечір і пролог — одне повідомлення, тож після збою пробуємо ще: до 5 разів, раз на 30 с
+                tries = send_tries[(uid, key)] = send_tries.get((uid, key), 0) + 1
+                if tries < 5 and (key[0] in "me" or key == "prologue"):
+                    db.execute("DELETE FROM sent WHERE user_id=? AND key=?", (uid, key))
+                    db.commit()
+                    break  # наступні події цієї людини — після повторної спроби
             await asyncio.sleep(0.05)
 
 
 async def scheduler():
+    requeue_interrupted()
     while True:
         try:
             await tick()
@@ -1978,6 +1995,7 @@ async def cmd_help(message: Message):
         "/stats — скільки учасниць і як проходять ночі\n"
         "/people — хто в грі: часовий пояс, банка, скільки днів із записами (без змісту записів)\n"
         "/check ім'я, @нік або ID — що бот надсилав людині востаннє і що прийде далі\n"
+        "/resend ім'я, @нік або ID — надіслати людині ще раз її останнє повідомлення\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
         "/grant ID — видати доступ вручну; <code>/grant me</code> — собі\n"
@@ -2050,6 +2068,47 @@ def event_name(key: str) -> str:
     return {"m": f"ранок {n}-го дня", "e": f"вечір {n}-го дня", "L": f"лист {C.MONTHS_GEN[n - 1]}"}.get(key[0], key)
 
 
+async def find_people(query: str) -> list[tuple[sqlite3.Row, str]]:
+    found = []
+    for r in db.execute("SELECT * FROM users WHERE paid_at IS NOT NULL").fetchall():
+        label = await user_label(r["user_id"])
+        if query == str(r["user_id"]) or (not query.isdigit() and query in re.sub(r"\(ID.*", "", label).lower()):
+            found.append((r, label))
+    return found
+
+
+@dp.message(Command("resend"))
+async def cmd_resend(message: Message):
+    """Надіслати людині ще раз її останнє повідомлення за розкладом (ранок, вечір або пролог)."""
+    if not is_admin(message):
+        return
+    query = (message.text or "").partition(" ")[2].strip().lstrip("@").lower()
+    found = await find_people(query) if query else []
+    if len(found) != 1:
+        await message.answer("Знайшлося кілька людей, вкажи ID." if found else "Формат: <code>/resend Світлана</code>, @нік або ID")
+        return
+    u, label = found[0]
+    uid = u["user_id"]
+    if u["tz_offset"] is None:
+        await message.answer("Людина ще не обрала часовий пояс.")
+        return
+    now = local_now(u)
+    due = [k for k, w in EVENTS if w <= now and (k[0] in "me" or k == "prologue")]
+    if not due or now >= EVENT_TIME["closing"]:
+        await message.answer("Зараз немає що надсилати повторно.")
+        return
+    key = due[-1]
+    mark_sent(uid, key)
+    try:
+        await run_event(uid, key)
+    except Exception as e:
+        set_sent_status(uid, key, "fail")
+        await message.answer(f"❌ Не дійшло: {esc(str(e))}")
+        return
+    set_sent_status(uid, key, "ok")
+    await message.answer(f"✅ {label}: надіслано ще раз, {event_name(key)}")
+
+
 @dp.message(Command("check"))
 async def cmd_check(message: Message):
     """Останні розсилки одній людині: лише час і назви, без змісту її записів."""
@@ -2059,11 +2118,7 @@ async def cmd_check(message: Message):
     if not query:
         await message.answer("Формат: <code>/check Світлана</code>, <code>/check @нік</code> або <code>/check ID</code>")
         return
-    found = []
-    for r in db.execute("SELECT * FROM users WHERE paid_at IS NOT NULL").fetchall():
-        label = await user_label(r["user_id"])
-        if query == str(r["user_id"]) or (not query.isdigit() and query in re.sub(r"\(ID.*", "", label).lower()):
-            found.append((r, label))
+    found = await find_people(query)
     if not found:
         await message.answer("Такої людини серед учасників немає. Імена можна глянути в /people")
         return
