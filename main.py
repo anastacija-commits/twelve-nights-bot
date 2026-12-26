@@ -248,6 +248,8 @@ if "dream_night" not in _user_cols:  # ніч, до листа якої зара
     db.execute("ALTER TABLE users ADD COLUMN dream_night INTEGER")
 if "dream" not in {r[1] for r in db.execute("PRAGMA table_info(notes)")}:
     db.execute("ALTER TABLE notes ADD COLUMN dream INTEGER NOT NULL DEFAULT 0")
+if "status" not in {r[1] for r in db.execute("PRAGMA table_info(sent)")}:  # ok — Telegram прийняв, fail — збій, skip — не надсилали
+    db.execute("ALTER TABLE sent ADD COLUMN status TEXT")
 if "element" not in {r[1] for r in db.execute("PRAGMA table_info(wishes)")}:
     db.execute("ALTER TABLE wishes ADD COLUMN element TEXT")
 db.commit()
@@ -289,6 +291,11 @@ def has_sent(user_id: int, key: str) -> bool:
 
 def mark_sent(user_id: int, key: str):
     db.execute("INSERT OR IGNORE INTO sent (user_id, key, sent_at) VALUES (?,?,?)", (user_id, key, int(time.time())))
+    db.commit()
+
+
+def set_sent_status(user_id: int, key: str, status: str):
+    db.execute("UPDATE sent SET status=? WHERE user_id=? AND key=?", (status, user_id, key))
     db.commit()
 
 
@@ -1179,6 +1186,7 @@ async def catch_up(user_id: int):
     due = [k for k, when in EVENTS if now >= when and not has_sent(user_id, k)]
     for k in due:
         mark_sent(user_id, k)
+        set_sent_status(user_id, k, "skip")
     opened = [n for n in range(1, 13) if morning_open(u, n)]
     if "prologue" in due and now < EVENT_TIME["closing"]:
         await send_picture(user_id, "prologue", f"🌙 {esc(C.PROLOGUE)}")
@@ -1228,14 +1236,18 @@ async def tick():
                 break  # вечірнє повідомлення прийде, щойно банку дозаповнять: інакше бажання стали б нотатками
             mark_sent(uid, key)
             if (key[0] in "me" or key == "prologue") and now - when > STALE:
+                set_sent_status(uid, key, "skip")
                 continue
             try:
                 await run_event(uid, key)
+                set_sent_status(uid, key, "ok")
             except TelegramForbiddenError:
+                set_sent_status(uid, key, "fail")
                 set_user(uid, blocked=1)
                 log.info("Користувач %s заблокував бота", uid)
                 break
             except Exception:
+                set_sent_status(uid, key, "fail")
                 log.exception("Подія %s для %s", key, uid)
             await asyncio.sleep(0.05)
 
@@ -1965,6 +1977,7 @@ async def cmd_help(message: Message):
         "<b>Команди адміністратора</b>\n"
         "/stats — скільки учасниць і як проходять ночі\n"
         "/people — хто в грі: часовий пояс, банка, скільки днів із записами (без змісту записів)\n"
+        "/check ім'я, @нік або ID — що бот надсилав людині востаннє і що прийде далі\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
         "/grant ID — видати доступ вручну; <code>/grant me</code> — собі\n"
@@ -2026,6 +2039,72 @@ async def cmd_people(message: Message):
         flags = (" · 🚫 заблокував бота" if u["blocked"] else "") + (" · 🧪 тест" if u["test_mode"] else "")
         lines.append(f"{await user_label(uid)} · {tz}\n   🫙 {total}/13 · ✨ {released} · ✍️ {days} · 🖼 {pics}{flags}")
     await send_long(message.chat.id, "\n".join(lines))
+
+
+def event_name(key: str) -> str:
+    fixed = {"prologue": "пролог", "closing": "фінал", "nudge": "нагадування про бажання",
+             "autoseal": "завершення бажань", "wishlist": "список бажань"}
+    if key in fixed:
+        return fixed[key]
+    n = int(key[1:])
+    return {"m": f"ранок {n}-го дня", "e": f"вечір {n}-го дня", "L": f"лист {C.MONTHS_GEN[n - 1]}"}.get(key[0], key)
+
+
+@dp.message(Command("check"))
+async def cmd_check(message: Message):
+    """Останні розсилки одній людині: лише час і назви, без змісту її записів."""
+    if not is_admin(message):
+        return
+    query = (message.text or "").partition(" ")[2].strip().lstrip("@").lower()
+    if not query:
+        await message.answer("Формат: <code>/check Світлана</code>, <code>/check @нік</code> або <code>/check ID</code>")
+        return
+    found = []
+    for r in db.execute("SELECT * FROM users WHERE paid_at IS NOT NULL").fetchall():
+        label = await user_label(r["user_id"])
+        if query == str(r["user_id"]) or (not query.isdigit() and query in re.sub(r"\(ID.*", "", label).lower()):
+            found.append((r, label))
+    if not found:
+        await message.answer("Такої людини серед учасників немає. Імена можна глянути в /people")
+        return
+    kyiv = lambda ts: datetime.fromtimestamp(ts, KYIV).strftime("%d.%m %H:%M")
+    for u, label in found[:5]:
+        uid = u["user_id"]
+        if u["tz_offset"] is None:
+            await message.answer(f"👤 {label}\nЩе не обрано часовий пояс.")
+            continue
+        to_kyiv = timedelta(minutes=120 - u["tz_offset"])
+        lines = [f"👤 {label}", f"UTC{u['tz_offset'] // 60:+d}, зараз там {local_now(u):%d.%m %H:%M}"]
+        if u["blocked"]:
+            lines.append("🚫 Бот вважає, що його заблоковано. Хай людина натисне /start.")
+        if u["test_mode"]:
+            lines.append("🧪 Тестовий режим: розклад не діє.")
+        lines += ["", "<b>Останнє</b> (час київський)"]
+        rows = {r["key"]: r for r in db.execute("SELECT * FROM sent WHERE user_id=?", (uid,)).fetchall()}
+        past = [(k, w) for k, w in EVENTS if k in rows][-5:]
+        for k, w in past:
+            r = rows[k]
+            late = datetime.fromtimestamp(r["sent_at"], timezone.utc).replace(tzinfo=None) - (w - timedelta(minutes=u["tz_offset"])) > STALE
+            if r["status"] == "skip" or (r["status"] is None and late):
+                lines.append(f"➖ {event_name(k)}: не надсилали, минуло до приєднання")
+            elif r["status"] == "fail":
+                lines.append(f"❌ {kyiv(r['sent_at'])} {event_name(k)}: не дійшло")
+            else:
+                lines.append(f"{'✅' if r['status'] == 'ok' else '☑️'} {kyiv(r['sent_at'])} {event_name(k)}")
+        if not past:
+            lines.append("ще нічого")
+        if any(rows[k]["status"] is None for k, _ in past):
+            lines.append("<i>☑️ надсилали, але без підтвердження: його бот веде з 26 грудня</i>")
+        nxt = next(((k, w) for k, w in EVENTS if k not in rows), None)
+        if nxt:
+            lines += ["", f"<b>Далі:</b> {nxt[1] + to_kyiv:%d.%m %H:%M} {event_name(nxt[0])}"]
+        acts = [db.execute(q, (uid,)).fetchone()[0] for q in (
+            "SELECT MAX(created_at) FROM notes WHERE user_id=?", "SELECT MAX(drawn_at) FROM draws WHERE user_id=? AND card>=0",
+            "SELECT MAX(drawn_at) FROM wishes WHERE user_id=?", "SELECT MAX(created_at) FROM wishes WHERE user_id=?")]
+        last = max((a for a in acts if a), default=None)
+        if last:
+            lines.append(f"Остання дія в грі: {kyiv(last)}")
+        await message.answer("\n".join(lines))
 
 
 @dp.message(Command("orders"))
