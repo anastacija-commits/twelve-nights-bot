@@ -244,6 +244,8 @@ if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажа�
     db.execute("ALTER TABLE users ADD COLUMN wish_recall INTEGER")
 db.execute("""CREATE TABLE IF NOT EXISTS gifts (
     code TEXT PRIMARY KEY, note TEXT, created_at INTEGER, used_by INTEGER, used_at INTEGER)""")
+if "morning_min" not in _user_cols:  # особистий час ранку, хвилини від півночі; NULL — звичайні 9:00
+    db.execute("ALTER TABLE users ADD COLUMN morning_min INTEGER")
 if "dream_night" not in _user_cols:  # ніч, до листа якої зараз дописуємо сон
     db.execute("ALTER TABLE users ADD COLUMN dream_night INTEGER")
 if "dream" not in {r[1] for r in db.execute("PRAGMA table_info(notes)")}:
@@ -330,19 +332,30 @@ def wishes_drawn(user_id: int) -> int:
     return db.execute("SELECT COUNT(*) FROM wishes WHERE user_id=? AND night IS NOT NULL", (user_id,)).fetchone()[0]
 
 
+def morning_at(u: sqlite3.Row, d: date) -> datetime:
+    """Ранок цієї людини: звичайно 9:00, але можна змінити через /morning."""
+    m = u["morning_min"]
+    return at(d, MORNING_HOUR) if m is None else at(d, m // 60, m % 60)
+
+
+def events_for(u: sqlite3.Row) -> list[tuple[str, datetime]]:
+    """Розклад з урахуванням особистого часу ранку."""
+    if u["morning_min"] is None:
+        return EVENTS
+    return sorted(((k, morning_at(u, w.date()) if k[0] == "m" else w) for k, w in EVENTS), key=lambda e: e[1])
+
+
 def morning_open(u: sqlite3.Row, n: int) -> bool:
-    return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), MORNING_HOUR)
+    return bool(u["test_mode"]) or local_now(u) >= morning_at(u, night_date(n))
 
 
 def evening_open(u: sqlite3.Row, n: int) -> bool:
     return bool(u["test_mode"]) or local_now(u) >= at(night_date(n), *NIGHT_EVENING)
 
 
-SEAL_HOUR = MORNING_HOUR   # лист дня n запечатується сам наступного ранку; сон дописують кнопкою
-
-
-def seal_time(n: int) -> datetime:
-    return at(night_date(n) + timedelta(days=1), SEAL_HOUR)
+def seal_time(u: sqlite3.Row, n: int) -> datetime:
+    """Лист дня n запечатується сам наступного ранку; сон дописують кнопкою."""
+    return morning_at(u, night_date(n) + timedelta(days=1))
 
 
 def current_night(u: sqlite3.Row) -> int | None:
@@ -351,7 +364,7 @@ def current_night(u: sqlite3.Row) -> int | None:
         return u["writing_night"]
     now = local_now(u)
     for n in range(1, 13):
-        if at(night_date(n), MORNING_HOUR) <= now < seal_time(n):
+        if morning_at(u, night_date(n)) <= now < seal_time(u, n):
             return n
     return None
 
@@ -363,7 +376,7 @@ def seal_due(user_id: int, u: sqlite3.Row):
     now = local_now(u)
     stamp = int(time.time())
     for n in range(1, 13):
-        if now < seal_time(n):
+        if now < seal_time(u, n):
             break
         draw = get_draw(user_id, n)
         if draw and draw["sealed_at"]:
@@ -1183,7 +1196,7 @@ async def catch_up(user_id: int):
     """Для тих, хто приєднався пізніше: минулі події не розсилаємо, вони чекають у «Моїх ночах»."""
     u = get_user(user_id)
     now = local_now(u)
-    due = [k for k, when in EVENTS if now >= when and not has_sent(user_id, k)]
+    due = [k for k, when in events_for(u) if now >= when and not has_sent(user_id, k)]
     for k in due:
         mark_sent(user_id, k)
         set_sent_status(user_id, k, "skip")
@@ -1237,7 +1250,7 @@ async def tick():
             continue
         seal_due(uid, u)
         now = local_now(u)
-        for key, when in EVENTS:
+        for key, when in events_for(u):
             if now < when:
                 break
             if has_sent(uid, key):
@@ -1805,10 +1818,10 @@ async def cb_draw(cb: CallbackQuery):
         await cb.answer()
         return
     if not morning_open(u, n):
-        await cb.answer(f"Ця ніч відкриється о {MORNING_HOUR}:00 🌙", show_alert=True)
+        await cb.answer(f"Ця ніч відкриється о {morning_at(u, night_date(n)):%-H:%M} 🌙", show_alert=True)
         return
     existing = get_draw(uid, n)
-    if (existing and not has_card(existing)) or (not existing and not u["test_mode"] and local_now(u) >= seal_time(n)):
+    if (existing and not has_card(existing)) or (not existing and not u["test_mode"] and local_now(u) >= seal_time(u, n)):
         await cb.answer("Лист цього дня вже запечатано ✉️", show_alert=True)
         return
     if existing:
@@ -1996,6 +2009,7 @@ async def cmd_help(message: Message):
         "/people — хто в грі: часовий пояс, банка, скільки днів із записами (без змісту записів)\n"
         "/check ім'я, @нік або ID — що бот надсилав людині востаннє і що прийде далі\n"
         "/resend ім'я, @нік або ID — надіслати людині ще раз її останнє повідомлення\n"
+        "/morning ім'я 6 — змінити одній людині час ранкового повідомлення\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
         "/grant ID — видати доступ вручну; <code>/grant me</code> — собі\n"
@@ -2077,6 +2091,30 @@ async def find_people(query: str) -> list[tuple[sqlite3.Row, str]]:
     return found
 
 
+@dp.message(Command("morning"))
+async def cmd_morning(message: Message):
+    """/morning Світлана 6 — особистий час ранкового повідомлення; разом із ним зсувається й межа дня."""
+    if not is_admin(message):
+        return
+    m = re.match(r"/morning\S*\s+(.+?)\s+(\d{1,2})(?::(\d{2}))?\s*$", message.text or "")
+    minutes = int(m[2]) * 60 + int(m[3] or 0) if m else -1
+    if not m or not 4 * 60 <= minutes <= 12 * 60 or int(m[3] or 0) > 59:
+        await message.answer("Формат: <code>/morning Світлана 6</code> або <code>/morning @нік 6:30</code>. Година від 4 до 12, за часом людини.")
+        return
+    found = await find_people(m[1].strip().lstrip("@").lower())
+    if len(found) != 1:
+        await message.answer("Знайшлося кілька людей, вкажи ID." if found else "Такої людини серед учасників немає.")
+        return
+    u, label = found[0]
+    set_user(u["user_id"], morning_min=None if minutes == MORNING_HOUR * 60 else minutes)
+    u = get_user(u["user_id"])
+    nxt = next((w for k, w in events_for(u) if k[0] == "m" and not has_sent(u["user_id"], k)), None)
+    text = f"☀️ {label}: ранок тепер о {minutes // 60}:{minutes % 60:02d} за часом людини."
+    if nxt and u["tz_offset"] is not None:
+        text += f"\nНайближчий: {nxt + timedelta(minutes=120 - u['tz_offset']):%d.%m о %H:%M} за Києвом."
+    await message.answer(text)
+
+
 @dp.message(Command("resend"))
 async def cmd_resend(message: Message):
     """Надіслати людині ще раз її останнє повідомлення за розкладом (ранок, вечір або пролог)."""
@@ -2093,7 +2131,7 @@ async def cmd_resend(message: Message):
         await message.answer("Людина ще не обрала часовий пояс.")
         return
     now = local_now(u)
-    due = [k for k, w in EVENTS if w <= now and (k[0] in "me" or k == "prologue")]
+    due = [k for k, w in events_for(u) if w <= now and (k[0] in "me" or k == "prologue")]
     if not due or now >= EVENT_TIME["closing"]:
         await message.answer("Зараз немає що надсилати повторно.")
         return
@@ -2130,13 +2168,15 @@ async def cmd_check(message: Message):
             continue
         to_kyiv = timedelta(minutes=120 - u["tz_offset"])
         lines = [f"👤 {label}", f"UTC{u['tz_offset'] // 60:+d}, зараз там {local_now(u):%d.%m %H:%M}"]
+        if u["morning_min"] is not None:
+            lines.append(f"☀️ Особистий ранок о {morning_at(u, night_date(1)):%-H:%M}")
         if u["blocked"]:
             lines.append("🚫 Бот вважає, що його заблоковано. Хай людина натисне /start.")
         if u["test_mode"]:
             lines.append("🧪 Тестовий режим: розклад не діє.")
         lines += ["", "<b>Останнє</b> (час київський)"]
         rows = {r["key"]: r for r in db.execute("SELECT * FROM sent WHERE user_id=?", (uid,)).fetchall()}
-        past = [(k, w) for k, w in EVENTS if k in rows][-5:]
+        past = [(k, w) for k, w in events_for(u) if k in rows][-5:]
         for k, w in past:
             r = rows[k]
             late = datetime.fromtimestamp(r["sent_at"], timezone.utc).replace(tzinfo=None) - (w - timedelta(minutes=u["tz_offset"])) > STALE
@@ -2150,7 +2190,7 @@ async def cmd_check(message: Message):
             lines.append("ще нічого")
         if any(rows[k]["status"] is None for k, _ in past):
             lines.append("<i>☑️ надсилали, але без підтвердження: його бот веде з 26 грудня</i>")
-        nxt = next(((k, w) for k, w in EVENTS if k not in rows), None)
+        nxt = next(((k, w) for k, w in events_for(u) if k not in rows), None)
         if nxt:
             lines += ["", f"<b>Далі:</b> {nxt[1] + to_kyiv:%d.%m %H:%M} {event_name(nxt[0])}"]
         acts = [db.execute(q, (uid,)).fetchone()[0] for q in (
@@ -2446,7 +2486,7 @@ async def on_message(message: Message):
     draw = get_draw(uid, n) if n else None
     if not n or (draw and draw["sealed_at"]):
         now = local_now(u)
-        if u["test_mode"] or now < at(night_date(1), MORNING_HOUR):
+        if u["test_mode"] or now < morning_at(u, night_date(1)):
             note = C.NO_LETTER_YET
         else:
             note = C.NO_LETTER_AFTER
