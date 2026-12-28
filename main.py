@@ -246,6 +246,9 @@ db.execute("""CREATE TABLE IF NOT EXISTS gifts (
     code TEXT PRIMARY KEY, note TEXT, created_at INTEGER, used_by INTEGER, used_at INTEGER)""")
 if "morning_min" not in _user_cols:  # особистий час ранку, хвилини від півночі; NULL — звичайні 9:00
     db.execute("ALTER TABLE users ADD COLUMN morning_min INTEGER")
+if "past_open" not in _user_cols:  # 1 — людині відкрито минулі дні (/open); past_night — день, який зараз надолужує
+    db.execute("ALTER TABLE users ADD COLUMN past_open INTEGER NOT NULL DEFAULT 0")
+    db.execute("ALTER TABLE users ADD COLUMN past_night INTEGER")
 if "dream_night" not in _user_cols:  # ніч, до листа якої зараз дописуємо сон
     db.execute("ALTER TABLE users ADD COLUMN dream_night INTEGER")
 if "dream" not in {r[1] for r in db.execute("PRAGMA table_info(notes)")}:
@@ -272,6 +275,8 @@ def ensure_user(user_id: int):
 def set_user(user_id: int, **fields):
     if ("writing_night" in fields or "collecting_wishes" in fields) and "dream_night" not in fields:
         fields["dream_night"] = None  # почала писати щось інше — запис сну завершено
+    if ("writing_night" in fields or "collecting_wishes" in fields) and "past_night" not in fields:
+        fields["past_night"] = None   # так само з минулим днем
     cols = ", ".join(f"{k}=?" for k in fields)
     db.execute(f"UPDATE users SET {cols} WHERE user_id=?", (*fields.values(), user_id))
     db.commit()
@@ -701,6 +706,7 @@ def morning_kb(uid: int, n: int) -> InlineKeyboardMarkup:
 async def send_morning(user_id: int, n: int):
     if get_user(user_id)["test_mode"]:
         set_user(user_id, writing_night=n)
+    set_user(user_id, past_night=None)
     text = C.MORNING_GREETING.format(n=n, month_gen=C.MONTHS_GEN[n - 1], year=LETTER_YEAR)
     rows = [] if get_draw(user_id, n) else [[Btn(text="🖼 Отримати картину дня", callback_data=f"draw:{n}")]]
     if n >= 2:
@@ -1823,7 +1829,12 @@ async def cb_draw(cb: CallbackQuery):
         await cb.answer(f"Ця ніч відкриється о {morning_at(u, night_date(n)):%-H:%M} 🌙", show_alert=True)
         return
     existing = get_draw(uid, n)
-    if (existing and not has_card(existing)) or (not existing and not u["test_mode"] and local_now(u) >= seal_time(u, n)):
+    past = n in past_nights(u)
+    if past and not has_card(existing):
+        db.execute("DELETE FROM draws WHERE user_id=? AND night=? AND card=?", (uid, n, NO_CARD))
+        db.commit()
+        existing = None
+    if not past and (existing and not has_card(existing)) or not past and (not existing and not u["test_mode"] and local_now(u) >= seal_time(u, n)):
         await cb.answer("Лист цього дня вже запечатано ✉️", show_alert=True)
         return
     if existing:
@@ -1847,7 +1858,54 @@ async def cb_draw(cb: CallbackQuery):
     extra = C.CARD_REPEAT.format(month_dat=C.MONTHS_DAT[earlier["night"] - 1]) if earlier else ""
     await bot.send_message(uid, esc(C.CARD_INTRO))
     await asyncio.sleep(2)
+    if past:
+        seal_now(uid, n)   # лист минулого дня лишається запечатаним і прийде у свій час
     await send_card(uid, card_id, card_caption(card_id, extra=extra))
+
+
+def past_nights(u: sqlite3.Row) -> list[int]:
+    """Минулі дні, які ця людина може надолужити: їх відкрито через /open, а лист ще не прийшов."""
+    if not u["past_open"] or not catch_up_allowed(u):
+        return []
+    return [n for n in range(1, 13) if local_now(u) >= seal_time(u, n) and not has_sent(u["user_id"], f"L{n}")]
+
+
+async def send_past_menu(uid: int):
+    nights = past_nights(get_user(uid))
+    if not nights:
+        return
+    rows = []
+    for n in nights:
+        done = has_card(get_draw(uid, n)) or bool(get_notes(uid, n))
+        d = night_date(n)
+        rows.append([Btn(text=f"{'✓ ' if done else ''}{d.day} {C.MONTHS_GEN[d.month - 1]} · {C.MONTHS_NOM[n - 1]}", callback_data=f"past:{n}")])
+    await bot.send_message(uid, esc(C.PAST_MENU), reply_markup=kb(*rows))
+
+
+def past_kb(uid: int, n: int) -> InlineKeyboardMarkup:
+    rows = [] if has_card(get_draw(uid, n)) else [picture_row(uid, n)]
+    return kb(*rows, [Btn(text="✓ Готово", callback_data="past:0")])
+
+
+@dp.callback_query(F.data.startswith("past:"))
+async def cb_past(cb: CallbackQuery):
+    uid = cb.from_user.id
+    n = int(cb.data.split(":")[1])
+    u = get_user(uid)
+    await cb.answer()
+    if not u or not u["paid_at"]:
+        return
+    if n == 0:
+        set_user(uid, past_night=None)
+        await send_past_menu(uid)
+        return
+    if n not in past_nights(u):
+        await bot.send_message(uid, "Лист цього дня вже прийшов ✉️")
+        return
+    set_user(uid, collecting_wishes=0, past_night=n)
+    d = night_date(n)
+    text = C.PAST_DAY.format(day=f"{d.day} {C.MONTHS_GEN[d.month - 1]}", month_nom=C.MONTHS_NOM[n - 1], year=LETTER_YEAR)
+    await bot.send_message(uid, esc(text), reply_markup=past_kb(uid, n))
 
 
 @dp.callback_query(F.data.startswith("parable:"))
@@ -2012,6 +2070,7 @@ async def cmd_help(message: Message):
         "/check ім'я, @нік або ID — що бот надсилав людині востаннє і що прийде далі\n"
         "/resend ім'я, @нік або ID — надіслати людині ще раз її останнє повідомлення\n"
         "/morning ім'я 6 — змінити одній людині час ранкового повідомлення\n"
+        "/open ім'я, @нік або ID — відкрити людині минулі дні, щоб надолужила\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
         "/grant ID — видати доступ вручну; <code>/grant me</code> — собі\n"
@@ -2115,6 +2174,31 @@ async def cmd_morning(message: Message):
     if nxt and u["tz_offset"] is not None:
         text += f"\nНайближчий: {nxt + timedelta(minutes=120 - u['tz_offset']):%d.%m о %H:%M} за Києвом."
     await message.answer(text)
+
+
+@dp.message(Command("open"))
+async def cmd_open(message: Message):
+    """Відкрити одній людині минулі дні: картина й нотатка для кожного, поки лист не прийшов."""
+    if not is_admin(message):
+        return
+    query = (message.text or "").partition(" ")[2].strip().lstrip("@").lower()
+    found = await find_people(query) if query else []
+    if len(found) != 1:
+        await message.answer("Знайшлося кілька людей, вкажи ID." if found else "Формат: <code>/open Ім'я</code>, @нік або ID. Людина вже має бути в грі.")
+        return
+    u, label = found[0]
+    uid = u["user_id"]
+    set_user(uid, past_open=1)
+    if u["tz_offset"] is None or not past_nights(get_user(uid)):
+        await message.answer(f"{label}: минулих днів поки немає.")
+        return
+    seal_due(uid, get_user(uid))
+    try:
+        await send_past_menu(uid)
+    except Exception as e:
+        await message.answer(f"❌ Не дійшло: {esc(str(e))}")
+        return
+    await message.answer(f"✅ {label}: минулі дні відкрито, меню надіслано")
 
 
 @dp.message(Command("resend"))
@@ -2482,6 +2566,17 @@ async def on_message(message: Message):
         db.commit()
         set_user(uid, dream_night=None)   # один сон — одне натискання, далі все йде в сьогоднішній лист
         await message.answer(esc(C.DREAM_SAVED.format(month_gen=C.MONTHS_GEN[n - 1])))
+        return
+
+    n = u["past_night"]
+    if n and n in past_nights(u) and kind:
+        db.execute(
+            "INSERT INTO notes (user_id, night, kind, text, file_id, created_at) VALUES (?,?,?,?,?,?)",
+            (uid, n, kind, text, file_id, int(time.time())),
+        )
+        db.commit()
+        seal_now(uid, n)
+        await message.answer(esc(C.NOTE_SAVED.format(month_gen=C.MONTHS_GEN[n - 1])), reply_markup=past_kb(uid, n))
         return
 
     n = current_night(u)
