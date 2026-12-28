@@ -1201,7 +1201,7 @@ async def catch_up(user_id: int):
         mark_sent(user_id, k)
         set_sent_status(user_id, k, "skip")
     opened = [n for n in range(1, 13) if morning_open(u, n)]
-    if "prologue" in due and now < EVENT_TIME["closing"]:
+    if "prologue" in due and not opened:
         await send_picture(user_id, "prologue", f"🌙 {esc(C.PROLOGUE)}")
     if not opened and "prologue" not in due:
         await bot.send_message(
@@ -1215,7 +1215,9 @@ async def catch_up(user_id: int):
         return
     if opened:
         seal_due(user_id, get_user(user_id))
-        await bot.send_message(user_id, esc(C.LATE_JOIN.format(n=len(opened))), reply_markup=member_kb())
+        n = len(opened)
+        text = C.LATE_JOIN.format(n=n) + "\n\n" + (C.LATE_JOIN_EVENING if evening_open(u, n) else C.LATE_JOIN_DAY)
+        await bot.send_message(user_id, esc(text), reply_markup=kb(picture_row(user_id, n)))
     if "prologue" in due and now < EVENT_TIME["closing"]:
         await start_collecting(user_id)
 
