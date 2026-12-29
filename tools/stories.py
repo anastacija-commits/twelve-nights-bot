@@ -239,7 +239,49 @@ def letters(path):
     A.save(path)
 
 
+def gallery(path):
+    """Картина дня: музейна стіна, посередині велика порожня рама в золоті (під відгук), навколо маленькі картини, унизу глядачка."""
+    A = Art(1080, 1920, 111); hz = 1665
+    box = lambda x0, y0, x1, y1: A.poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], .8)
+    def edge(x0, y0, x1, y1, wd=1.4, dark=170, over=8):
+        for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))): A.line([a, b], wd=wd, dark=dark, over=over)
+    def small(x0, y0, x1, y1, scene, col='clay'):
+        """маленька картина: рамка, паспарту, сюжет"""
+        f, p = 12, 24
+        cx = (x0 + x1) / 2; A.line([(x0 + 26, y0), (cx, y0 - 34), (x1 - 26, y0)], wd=1., dark=130)
+        A.wash(box(x0, y0, x1, y1) - box(x0 + f, y0 + f, x1 - f, y1 - f), col, 1.1, var=.6, rim=.2)
+        edge(x0, y0, x1, y1); edge(x0 + f, y0 + f, x1 - f, y1 - f, 1., 130, 0)
+        scene(x0 + p, y0 + p, x1 - p, y1 - p); edge(x0 + p, y0 + p, x1 - p, y1 - p, 1., 150, 0)
+    def night(a, b, c, d):
+        m = box(a, b, c, d); A.wash(m, 'indigo', 1.5, var=.5, rim=.1); moon(A, a + (c - a) * .62, b + (d - b) * .38, 21, 1., seam=False, guides=False)
+        A.leaf(A.circle(a + (c - a) * .62, b + (d - b) * .38, 20), flake=.2); stars(A, [(a + 22, b + 28, 9), (a + 40, d - 26, 7)])
+    def hills(a, b, c, d):
+        w = c - a; A.wash(box(a, b, c, d), 'clay', .4, var=.6, rim=.1)
+        mountain(A, a, a + w * .68, a + w * .32, b + (d - b) * .3, d, k=.8, gap=6, gold=.3); mountain(A, a + w * .42, c, a + w * .74, b + (d - b) * .48, d, col='graphite', k=.6, ang=118, gap=6)
+    def sea(a, b, c, d):
+        y = b + (d - b) * .56; A.wash(box(a, b, c, y), 'clay', .55, var=.6, rim=.1); A.wash(box(a, y, c, d), 'indigo', 1.1, var=.6, rim=.1)
+        A.leaf(A.circle((a + c) / 2, y, 24) * (A.yy < y), flake=.2)
+        for k in range(4): A.line([(a + 14 + k * 9, y + 14 + k * 13), (c - 18 - k * 7, y + 14 + k * 13)], wd=1., dark=140, dash=(16, 9))
+    def tree(a, b, c, d):
+        x, w = (a + c) / 2, c - a; A.wash(box(a, b, c, d), 'ice', .5, var=.6, rim=.1)
+        A.wash(A.circle(x, b + (d - b) * .42, w * .32, 6), 'indigo', .75, var=1., rim=.3); A.line([(x, d - 12), (x, b + (d - b) * .3)], wd=2.4, dark=200)
+        for s_, q in ((-1, .5), (1, .42), (-1, .36)): A.line([(x, b + (d - b) * (q + .1)), (x + s_ * w * .2, b + (d - b) * (q - .08))], wd=1.3, dark=180)
+        A.line([(a + 8, d - 12), (c - 8, d - 12)], wd=1.2, dark=160)
+    small(84, 232, 254, 392, night); small(826, 232, 996, 392, hills, 'graphite')
+    small(84, 1392, 264, 1552, sea, 'graphite'); small(816, 1392, 996, 1552, tree)
+    # велика рама
+    X0, Y0, X1, Y1, f = 84, 450, 996, 1330, 34
+    A.line([(330, Y0), (540, 262), (750, Y0)], wd=1.5, dark=165); A.leaf(A.circle(540, 258, 11), flake=.1)
+    A.leaf(box(X0, Y0, X1, Y1) - box(X0 + f, Y0 + f, X1 - f, Y1 - f), flake=.28)
+    edge(X0, Y0, X1, Y1, 1.6, 190, 12); edge(X0 + f, Y0 + f, X1 - f, Y1 - f, 1.4, 180, 0); edge(X0 + 17, Y0 + 17, X1 - 17, Y1 - 17, .9, 120, 0)
+    # глядачка і підлога
+    A.line([(40, hz), (1040, hz)], wd=1.5, dark=170, over=10)
+    woman(A, 540, hz, 285, 'indigo', 1.05, 130)
+    stars(A, [(410, 1420, 13), (690, 1450, 15), (400, 300, 11), (690, 285, 12)], dots=[(360, 1500, 2.8), (730, 1540, 2.8), (650, 1395, 2.6)])
+    A.save(path)
+
+
 if __name__ == '__main__':
-    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean', 'solstice_jar', 'letters']
+    which = sys.argv[1:] or ['mothers', 'darkest', 'twelve', 'title', 'link', 'ad', 'gift', 'solstice', 'solstice_clean', 'solstice_jar', 'letters', 'gallery']
     for w in which:
         globals()[w](f'/tmp/story-{w}.jpg')
