@@ -1846,7 +1846,10 @@ async def cb_draw(cb: CallbackQuery):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
     used = {r["card"] for r in db.execute("SELECT card FROM draws WHERE user_id=?", (uid,)).fetchall()}
-    card_id = random.SystemRandom().choice([i for i in range(len(C.CARDS)) if i not in used])   # без повторів: 80 картин на 12 днів
+    fresh = [i for i in range(len(C.CARDS)) if i not in used]   # без повторів
+    for card_id in random.SystemRandom().sample(fresh, min(3, len(fresh))):
+        if card_id in card_file_ids or not http or await card_image_url(card_id):
+            break   # зображення на місці; якщо музей його не віддав, беремо іншу картину
     try:
         db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (uid, n, card_id, int(time.time())))
         db.commit()
