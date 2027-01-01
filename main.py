@@ -1818,6 +1818,16 @@ async def cb_arch(cb: CallbackQuery):
     await send_long(uid, morning_text(n), reply_markup=kb(*rows) if rows else None)
 
 
+async def pick_card(uid: int) -> int:
+    """Випадкова картина, якої в цієї людини ще не було."""
+    used = {r["card"] for r in db.execute("SELECT card FROM draws WHERE user_id=?", (uid,)).fetchall()}
+    fresh = [i for i in range(len(C.CARDS)) if i not in used]   # без повторів
+    for card_id in random.SystemRandom().sample(fresh, min(3, len(fresh))):
+        if card_id in card_file_ids or not http or await card_image_url(card_id):
+            break   # зображення на місці; якщо музей його не віддав, беремо іншу картину
+    return card_id
+
+
 @dp.callback_query(F.data.startswith("draw:"))
 async def cb_draw(cb: CallbackQuery):
     uid = cb.from_user.id
@@ -1845,11 +1855,7 @@ async def cb_draw(cb: CallbackQuery):
     if not catch_up_allowed(u):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
-    used = {r["card"] for r in db.execute("SELECT card FROM draws WHERE user_id=?", (uid,)).fetchall()}
-    fresh = [i for i in range(len(C.CARDS)) if i not in used]   # без повторів
-    for card_id in random.SystemRandom().sample(fresh, min(3, len(fresh))):
-        if card_id in card_file_ids or not http or await card_image_url(card_id):
-            break   # зображення на місці; якщо музей його не віддав, беремо іншу картину
+    card_id = await pick_card(uid)
     try:
         db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (uid, n, card_id, int(time.time())))
         db.commit()
@@ -2075,6 +2081,7 @@ async def cmd_help(message: Message):
         "/check ім'я, @нік або ID — що бот надсилав людині востаннє і що прийде далі\n"
         "/resend ім'я, @нік або ID — надіслати людині ще раз її останнє повідомлення\n"
         "/morning ім'я 6 — змінити одній людині час ранкового повідомлення\n"
+        "/newcard ім'я, @нік або ID — замінити людині сьогоднішню картину дня\n"
         "/open ім'я, @нік або ID — відкрити людині минулі дні, щоб надолужила\n"
         "/orders — останні 15 замовлень\n"
         "/recheck — перевірити в monobank неоплачені замовлення за 2 доби\n"
@@ -2204,6 +2211,35 @@ async def cmd_open(message: Message):
         await message.answer(f"❌ Не дійшло: {esc(str(e))}")
         return
     await message.answer(f"✅ {label}: минулі дні відкрито, меню надіслано")
+
+
+@dp.message(Command("newcard"))
+async def cmd_newcard(message: Message):
+    """Замінити людині сьогоднішню картину дня на нову (або дати, якщо ще не брала)."""
+    if not is_admin(message):
+        return
+    query = (message.text or "").partition(" ")[2].strip().lstrip("@").lower()
+    found = await find_people(query) if query else []
+    if len(found) != 1:
+        await message.answer("Знайшлося кілька людей, вкажи ID." if found else "Формат: <code>/newcard Ім'я</code>, @нік або ID")
+        return
+    u, label = found[0]
+    uid = u["user_id"]
+    n = current_night(u) if u["tz_offset"] is not None else None
+    if not n:
+        await message.answer("Зараз у людини немає відкритого дня гри.")
+        return
+    card_id = await pick_card(uid)
+    try:
+        await bot.send_message(uid, esc(C.CARD_NEW))
+        await send_card(uid, card_id, card_caption(card_id))
+    except Exception as e:
+        await message.answer(f"❌ Не дійшло, картина лишилася стара: {esc(str(e))}")
+        return
+    db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?) "
+               "ON CONFLICT(user_id, night) DO UPDATE SET card=excluded.card, drawn_at=excluded.drawn_at", (uid, n, card_id, int(time.time())))
+    db.commit()
+    await message.answer(f"✅ {label}: нова картина {n}-го дня, {esc(card_signature(card_id))}")
 
 
 @dp.message(Command("resend"))
