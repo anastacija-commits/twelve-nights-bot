@@ -13,7 +13,7 @@
 
 Розклад гри (за часом учасниці):
   24.12 19:00          пролог + банка бажань (13 бажань)
-  25.12–5.01 09:00     ранок: притча, налаштування, питання дня, карта
+  25.12–5.01 08:45     ранок: притча, налаштування, питання дня, карта
   25.12–5.01 20:45     вечір: нотатки, бажання з банки наосліп + стихія, запечатати лист
   6.01 10:00           завершення: карти року, 13-те бажання, підсумок
   7.01 10:00           лист січня
@@ -91,7 +91,8 @@ PENDING_STATUSES = {"created", "processing", "hold"}
 GAME_START = date(2026, 12, 25)      # ніч 1: з 25 на 26 грудня
 LETTER_YEAR = 2027
 WISHES_TOTAL = 13
-MORNING_HOUR, EVENING_HOUR, LETTER_HOUR, WISH_HOUR = 9, 19, 10, 19
+EVENING_HOUR, LETTER_HOUR, WISH_HOUR = 19, 10, 19
+MORNING = (8, 45)          # ранкове повідомлення; особистий час окремої людини: /morning
 NIGHT_EVENING = (20, 45)   # вечірнє нагадування 25.12–5.01
 NOTES_DEADLINE = datetime(2027, 1, 31, 23, 59)   # до коли можна наздогнати ночі
 DEFAULT_OFFSET = 120                 # Київ, UTC+2
@@ -134,7 +135,7 @@ def reveal_label(m: int) -> str:
 
 EVENTS: list[tuple[str, datetime]] = sorted(
     [("prologue", at(date(2026, 12, 24), EVENING_HOUR))]
-    + [(f"m{n}", at(night_date(n), MORNING_HOUR)) for n in range(1, 13)]
+    + [(f"m{n}", at(night_date(n), *MORNING)) for n in range(1, 13)]
     + [(f"e{n}", at(night_date(n), *NIGHT_EVENING)) for n in range(1, 13)]
     + [("closing", at(date(2027, 1, 6), LETTER_HOUR))]
     + [("wishlist", at(date(LETTER_YEAR, 12, 21), EVENING_HOUR))]   # ніч зимового сонцестояння
@@ -244,7 +245,7 @@ if "wish_recall" not in _user_cols:  # 1 — надіслати всі бажа�
     db.execute("ALTER TABLE users ADD COLUMN wish_recall INTEGER")
 db.execute("""CREATE TABLE IF NOT EXISTS gifts (
     code TEXT PRIMARY KEY, note TEXT, created_at INTEGER, used_by INTEGER, used_at INTEGER)""")
-if "morning_min" not in _user_cols:  # особистий час ранку, хвилини від півночі; NULL — звичайні 9:00
+if "morning_min" not in _user_cols:  # особистий час ранку, хвилини від півночі; NULL — звичайний час
     db.execute("ALTER TABLE users ADD COLUMN morning_min INTEGER")
 if "past_open" not in _user_cols:  # 1 — людині відкрито минулі дні (/open); past_night — день, який зараз надолужує
     db.execute("ALTER TABLE users ADD COLUMN past_open INTEGER NOT NULL DEFAULT 0")
@@ -338,9 +339,9 @@ def wishes_drawn(user_id: int) -> int:
 
 
 def morning_at(u: sqlite3.Row, d: date) -> datetime:
-    """Ранок цієї людини: звичайно 9:00, але можна змінити через /morning."""
+    """Ранок цієї людини: звичайно 8:45, але можна змінити через /morning."""
     m = u["morning_min"]
-    return at(d, MORNING_HOUR) if m is None else at(d, m // 60, m % 60)
+    return at(d, *MORNING) if m is None else at(d, m // 60, m % 60)
 
 
 def events_for(u: sqlite3.Row) -> list[tuple[str, datetime]]:
@@ -1844,7 +1845,8 @@ async def cb_draw(cb: CallbackQuery):
     if not catch_up_allowed(u):
         await cb.answer("Час гри завершився 31 січня 🌙", show_alert=True)
         return
-    card_id = random.SystemRandom().randrange(len(C.CARDS))
+    used = {r["card"] for r in db.execute("SELECT card FROM draws WHERE user_id=?", (uid,)).fetchall()}
+    card_id = random.SystemRandom().choice([i for i in range(len(C.CARDS)) if i not in used])   # без повторів: 80 картин на 12 днів
     try:
         db.execute("INSERT INTO draws (user_id, night, card, drawn_at) VALUES (?,?,?,?)", (uid, n, card_id, int(time.time())))
         db.commit()
@@ -2167,7 +2169,7 @@ async def cmd_morning(message: Message):
         await message.answer("Знайшлося кілька людей, вкажи ID." if found else "Такої людини серед учасників немає.")
         return
     u, label = found[0]
-    set_user(u["user_id"], morning_min=None if minutes == MORNING_HOUR * 60 else minutes)
+    set_user(u["user_id"], morning_min=None if minutes == MORNING[0] * 60 + MORNING[1] else minutes)
     u = get_user(u["user_id"])
     nxt = next((w for k, w in events_for(u) if k[0] == "m" and not has_sent(u["user_id"], k)), None)
     text = f"☀️ {label}: ранок тепер о {minutes // 60}:{minutes % 60:02d} за часом людини."
